@@ -12,6 +12,10 @@ import { ApiError } from "../lib/api";
 import { Button } from "../components/ui/button";
 import { Input, Label } from "../components/ui/input";
 import { Spinner } from "../components/ui/spinner";
+import {
+  GoogleSignInButton,
+  googleEnabled,
+} from "../components/GoogleSignInButton";
 
 type Mode = "login" | "signup" | "reset";
 
@@ -119,6 +123,8 @@ export function LoginPage() {
     verifyCode,
     signup,
     signupVerify,
+    googleLogin,
+    googleSignup,
     forgotPassword,
     resetPassword,
   } = useAuth();
@@ -188,6 +194,28 @@ export function LoginPage() {
         err instanceof ApiError
           ? err.message
           : "Something went wrong. Please try again.",
+      );
+    } finally {
+      setSubmitting(false);
+    }
+  }
+
+  async function onGoogleCredential(credential: string) {
+    setError(null);
+    if (isSignup && !hotelName.trim()) {
+      setError("Enter your hotel name first, then continue with Google.");
+      return;
+    }
+    setSubmitting(true);
+    try {
+      if (isSignup) await googleSignup(credential, hotelName.trim());
+      else await googleLogin(credential);
+      navigate(redirectTo, { replace: true });
+    } catch (err) {
+      setError(
+        err instanceof ApiError
+          ? err.message
+          : "Google sign-in failed. Please try again.",
       );
     } finally {
       setSubmitting(false);
@@ -447,6 +475,28 @@ export function LoginPage() {
               </button>
             )}
           </form>
+
+          {!codeStep && !isReset && googleEnabled() && (
+            <>
+              <div className="my-5 flex items-center gap-3">
+                <div className="h-px flex-1 bg-border" />
+                <span className="text-xs text-muted-foreground">or</span>
+                <div className="h-px flex-1 bg-border" />
+              </div>
+              <div className="flex flex-col items-center gap-2">
+                <GoogleSignInButton
+                  text={isSignup ? "signup_with" : "signin_with"}
+                  disabled={submitting}
+                  onCredential={onGoogleCredential}
+                />
+                {isSignup && (
+                  <p className="text-center text-xs text-muted-foreground">
+                    Enter your hotel name above first.
+                  </p>
+                )}
+              </div>
+            </>
+          )}
 
           {!codeStep &&
             (isReset ? (

@@ -59,6 +59,11 @@ services:
         sync: false # paste your Resend key
       - key: MAIL_FROM
         value: Alojaneo <login@alojaneo.com>
+      # Google sign-in (OpenID Connect). Create a Google Cloud OAuth 2.0 Client
+      # ID (Web application) and paste it here AND as VITE_GOOGLE_CLIENT_ID on
+      # the staff Pages project. Leave unset to disable Google sign-in.
+      - key: GOOGLE_CLIENT_ID
+        sync: false
       - key: CRON_SECRET
         generateValue: true # guards POST /internal/reconcile; use it as the x-cron-secret header
       # Object storage for room-type photos (Cloudflare R2). Bucket is created;

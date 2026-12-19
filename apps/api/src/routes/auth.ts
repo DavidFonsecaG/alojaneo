@@ -15,6 +15,7 @@ import {
   issueResetCode,
 } from "../lib/loginCode.js";
 import { getMailer } from "../mail/index.js";
+import { verifyGoogleCredential } from "../lib/googleAuth.js";
 
 const signupSchema = z.object({
   hotelName: z.string().min(1),
@@ -61,6 +62,12 @@ const resetPasswordSchema = z.object({
   newPassword: z.string().min(8),
 });
 
+const googleLoginSchema = z.object({ credential: z.string().min(10) });
+const googleSignupSchema = z.object({
+  credential: z.string().min(10),
+  hotelName: z.string().min(1),
+});
+
 export const defaultAdminPermissions = {
   reservations: { view: true, create: true, update: true, cancel: true },
   rooms: { view: true, manage: true },
@@ -81,7 +88,11 @@ export const defaultAdminPermissions = {
 async function createHotelWithAdmin(
   hotelName: string,
   email: string,
-  passwordHash: string,
+  account: {
+    passwordHash?: string | null;
+    authProvider?: string;
+    googleSub?: string | null;
+  },
 ) {
   const base = slugify(hotelName);
   const rows = await sqlUnscoped`
@@ -110,7 +121,9 @@ async function createHotelWithAdmin(
       `;
       await tx`select set_config('app.current_hotel_id', ${hotel.id}, true)`;
       const [user] = await tx`
-        insert into users (email, password_hash) values (${email}, ${passwordHash})
+        insert into users (email, password_hash, auth_provider, google_sub)
+        values (${email}, ${account.passwordHash ?? null},
+                ${account.authProvider ?? "password"}, ${account.googleSub ?? null})
         returning id, email
       `;
       await tx`
@@ -207,11 +220,10 @@ export async function authRoutes(app: FastifyInstance) {
 
     let result;
     try {
-      result = await createHotelWithAdmin(
-        ticket.hotelName,
-        ticket.email,
-        ticket.passwordHash,
-      );
+      result = await createHotelWithAdmin(ticket.hotelName, ticket.email, {
+        passwordHash: ticket.passwordHash,
+        authProvider: "password",
+      });
     } catch (err) {
       const e = err as { code?: string; constraint_name?: string };
       if (e.code === "23505" && String(e.constraint_name ?? "").includes("email")) {
@@ -371,5 +383,116 @@ export async function authRoutes(app: FastifyInstance) {
       role: membership.role,
     });
     return reply.send({ token, permissions: membership.permissions });
+  });
+
+  // ── Google sign-in (OpenID Connect ID-token flow) ───────────────────
+  // Google has already authenticated the user, so these issue a session token
+  // directly — no emailed OTP step.
+  app.post("/auth/google/login", async (req, reply) => {
+    const { credential } = googleLoginSchema.parse(req.body);
+    let identity;
+    try {
+      identity = await verifyGoogleCredential(credential);
+    } catch {
+      return reply
+        .code(401)
+        .send({ error: "Google sign-in failed. Please try again." });
+    }
+
+    const [user] = await sqlUnscoped`
+      select id, google_sub from users where email = ${identity.email}
+    `;
+    if (!user) {
+      return reply
+        .code(404)
+        .send({ error: "No account for this Google email. Sign up first." });
+    }
+
+    const [membership] = await withUserContext(user.id, (tx) => tx`
+      select hu.hotel_id, hu.role, hu.permissions, h.status
+      from hotel_users hu join hotels h on h.id = hu.hotel_id
+      where hu.user_id = ${user.id} limit 1
+    `);
+    if (!membership) {
+      return reply.code(403).send({ error: "User has no hotel membership" });
+    }
+    if (membership.status === "suspended") {
+      return reply
+        .code(403)
+        .send({ error: "This hotel is suspended. Please contact support." });
+    }
+
+    // Pin the Google identity on first Google sign-in (email verified by
+    // Google), so the account is linked to it going forward.
+    if (!user.google_sub) {
+      await sqlUnscoped`
+        update users set google_sub = ${identity.sub} where id = ${user.id}
+      `;
+    }
+
+    const token = signToken({
+      userId: user.id,
+      hotelId: membership.hotel_id,
+      role: membership.role,
+    });
+    return reply.send({ token, permissions: membership.permissions });
+  });
+
+  app.post("/auth/google/signup", async (req, reply) => {
+    const { credential, hotelName } = googleSignupSchema.parse(req.body);
+
+    const [settings] = await sqlUnscoped`
+      select signups_open from platform_settings where id = 1
+    `;
+    if (settings && settings.signups_open === false) {
+      return reply
+        .code(403)
+        .send({ error: "New signups are currently closed." });
+    }
+
+    let identity;
+    try {
+      identity = await verifyGoogleCredential(credential);
+    } catch {
+      return reply
+        .code(401)
+        .send({ error: "Google sign-in failed. Please try again." });
+    }
+
+    const existing = await sqlUnscoped`
+      select id from users where email = ${identity.email}
+    `;
+    if (existing.length > 0) {
+      return reply.code(409).send({
+        error: "An account with this email already exists. Sign in instead.",
+      });
+    }
+
+    let result;
+    try {
+      result = await createHotelWithAdmin(hotelName, identity.email, {
+        passwordHash: null,
+        authProvider: "google",
+        googleSub: identity.sub,
+      });
+    } catch (err) {
+      const e = err as { code?: string; constraint_name?: string };
+      if (
+        e.code === "23505" &&
+        String(e.constraint_name ?? "").includes("email")
+      ) {
+        return reply
+          .code(409)
+          .send({ error: "An account with this email already exists." });
+      }
+      throw err;
+    }
+
+    const token = signToken({
+      userId: result.user.id,
+      hotelId: result.hotel.id,
+      role: "admin",
+    });
+    return reply.code(201).send({ token, hotel: result.hotel });
   });
 }

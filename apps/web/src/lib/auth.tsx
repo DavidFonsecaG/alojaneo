@@ -42,6 +42,10 @@ interface AuthContextValue {
   // signupVerify confirms the code and establishes the session.
   signup: (input: SignupInput) => Promise<SignupChallenge>;
   signupVerify: (ticket: string, code: string) => Promise<void>;
+  // Google sign-in: Google authenticates the user, so these establish the
+  // session in one step (no emailed code).
+  googleLogin: (credential: string) => Promise<void>;
+  googleSignup: (credential: string, hotelName: string) => Promise<void>;
   // Forgot password: email a reset code, then set a new password and sign in.
   forgotPassword: (email: string) => Promise<LoginChallenge>;
   resetPassword: (
@@ -172,6 +176,30 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     [applyToken],
   );
 
+  const googleLogin = useCallback(
+    async (credential: string) => {
+      const res = await api.post<LoginResponse>(
+        "/auth/google/login",
+        { credential },
+        { skipAuthRedirect: true },
+      );
+      applyToken(res.token, res.permissions);
+    },
+    [applyToken],
+  );
+
+  const googleSignup = useCallback(
+    async (credential: string, hotelName: string) => {
+      const res = await api.post<SignupResponse>(
+        "/auth/google/signup",
+        { credential, hotelName },
+        { skipAuthRedirect: true },
+      );
+      applyToken(res.token, null);
+    },
+    [applyToken],
+  );
+
   const forgotPassword = useCallback(
     (email: string) =>
       api.post<LoginChallenge>(
@@ -203,6 +231,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       verifyCode,
       signup,
       signupVerify,
+      googleLogin,
+      googleSignup,
       forgotPassword,
       resetPassword,
       logout,
@@ -214,6 +244,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       verifyCode,
       signup,
       signupVerify,
+      googleLogin,
+      googleSignup,
       forgotPassword,
       resetPassword,
       logout,

@@ -44,10 +44,14 @@ export const hotels = pgTable("hotels", {
     .defaultNow(),
 });
 
+// password_hash is nullable: Google-only accounts (auth_provider 'google') have
+// no local password. google_sub pins an account to a Google identity.
 export const users = pgTable("users", {
   id: uuid("id").primaryKey().defaultRandom(),
   email: text("email").notNull().unique(),
-  passwordHash: text("password_hash").notNull(),
+  passwordHash: text("password_hash"),
+  authProvider: text("auth_provider").notNull().default("password"),
+  googleSub: text("google_sub"),
   createdAt: timestamp("created_at", { withTimezone: true })
     .notNull()
     .defaultNow(),
