@@ -26,4 +26,9 @@ jobs:
       - name: Apply migrations
         env:
           MIGRATE_DATABASE_URL: ${{ secrets.MIGRATE_DATABASE_URL }}
+          # Optional: when this secret is set, the migrate script also resets
+          # app_user's password to it (alter role app_user password ...). Use it
+          # to resync app_user with the API's PGPASSWORD. Leave it unset for a
+          # plain migration run — the password step is skipped.
+          APP_USER_PASSWORD: ${{ secrets.APP_USER_PASSWORD }}
         run: pnpm --filter @alojaneo/db migrate "$MIGRATE_DATABASE_URL"
