@@ -92,8 +92,9 @@ export const roomTypes = pgTable("room_types", {
     .defaultNow(),
 });
 
-// Marketing photos for a room type. MVP stores the image inline as a base64
-// data URL; see 0006_room_type_media.sql for the production storage TODO.
+// Marketing photos for a room type. Stored in object storage (Cloudflare R2):
+// `url` is the public object URL and `storageKey` the key (for deletion). Legacy
+// rows (0006) hold the image inline in `dataUrl`; reads coalesce(url, dataUrl).
 export const roomTypePhotos = pgTable("room_type_photos", {
   id: uuid("id").primaryKey().defaultRandom(),
   hotelId: uuid("hotel_id")
@@ -102,7 +103,9 @@ export const roomTypePhotos = pgTable("room_type_photos", {
   roomTypeId: uuid("room_type_id")
     .notNull()
     .references(() => roomTypes.id, { onDelete: "cascade" }),
-  dataUrl: text("data_url").notNull(),
+  dataUrl: text("data_url"), // legacy inline base64 (nullable since 0011)
+  url: text("url"), // R2 public object URL
+  storageKey: text("storage_key"), // R2 object key, for deletion
   sortOrder: integer("sort_order").notNull().default(0),
   createdAt: timestamp("created_at", { withTimezone: true })
     .notNull()

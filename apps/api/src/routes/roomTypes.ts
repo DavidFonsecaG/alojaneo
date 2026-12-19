@@ -3,6 +3,14 @@ import { z } from "zod";
 import { withTenant } from "../db.js";
 import { requireAuth } from "../middleware/requireAuth.js";
 import { requirePermission } from "../middleware/requirePermission.js";
+import {
+  deleteObject,
+  parseDataUrl,
+  photoKey,
+  publicUrl,
+  r2Configured,
+  uploadObject,
+} from "../storage/r2.js";
 
 // Room-type setup (create/edit + photos) is an admin/manage task.
 const canManageRooms = requirePermission("rooms", "manage");
@@ -14,14 +22,13 @@ const roomTypeBodySchema = z.object({
   amenities: z.array(z.string()).default([]),
 });
 
-// Base64 data URL. MVP stores the image inline; see 0006_room_type_media.sql
-// for the production object-storage TODO.
+// The client still uploads a base64 data URL; when R2 is configured the server
+// offloads the bytes to object storage and stores only the URL (see storage/r2).
 const photoBodySchema = z.object({
   dataUrl: z.string().min(1).max(12_000_000),
 });
 
-// Photos are base64 data URLs, so a single upload can be several MB — well past
-// Fastify's 1MB default body limit.
+// A single upload can be several MB (base64) — well past Fastify's 1MB default.
 const PHOTO_BODY_LIMIT = 12 * 1024 * 1024;
 
 export async function roomTypeRoutes(app: FastifyInstance) {
@@ -77,8 +84,10 @@ export async function roomTypeRoutes(app: FastifyInstance) {
   // ── Photos ─────────────────────────────────────────────────────────
   app.get("/room-types/:id/photos", async (req) => {
     const { id } = req.params as { id: string };
+    // coalesce(url, data_url): R2-backed photos serve their public URL, legacy
+    // base64 photos serve their inline data URL — both land in `data_url`.
     return withTenant(req.hotelId, (tx) =>
-      tx`select id, data_url, sort_order
+      tx`select id, coalesce(url, data_url) as data_url, sort_order
          from room_type_photos
          where room_type_id = ${id}
          order by sort_order, created_at`,
@@ -92,23 +101,46 @@ export async function roomTypeRoutes(app: FastifyInstance) {
       const { id } = req.params as { id: string };
       const body = photoBodySchema.parse(req.body);
 
-      const photo = await withTenant(req.hotelId, async (tx) => {
-        // RLS makes another hotel's room type invisible → this guards against
-        // attaching a photo to a type outside the tenant.
+      // Verify the room type belongs to this tenant before any upload (RLS makes
+      // another hotel's type invisible), so we never store an orphan object.
+      const exists = await withTenant(req.hotelId, async (tx) => {
         const [type] = await tx`select id from room_types where id = ${id}`;
-        if (!type) return null;
-        const [row] = await tx`
-          insert into room_type_photos (hotel_id, room_type_id, data_url, sort_order)
+        return !!type;
+      });
+      if (!exists) return reply.code(404).send({ error: "Room type not found" });
+
+      // Offload to R2 when configured; otherwise keep the inline base64 (legacy).
+      let dataUrl: string | null = body.dataUrl;
+      let url: string | null = null;
+      let storageKey: string | null = null;
+      if (r2Configured()) {
+        const parsed = parseDataUrl(body.dataUrl);
+        if (!parsed) return reply.code(400).send({ error: "Invalid image data." });
+        storageKey = photoKey(req.hotelId, id, parsed.ext);
+        try {
+          await uploadObject(storageKey, parsed.bytes, parsed.contentType);
+        } catch (err) {
+          // eslint-disable-next-line no-console
+          console.error("[r2] photo upload failed:", (err as Error).message);
+          return reply
+            .code(502)
+            .send({ error: "Couldn't store the image. Please try again." });
+        }
+        url = publicUrl(storageKey);
+        dataUrl = null;
+      }
+
+      const [photo] = await withTenant(req.hotelId, (tx) =>
+        tx`
+          insert into room_type_photos (hotel_id, room_type_id, data_url, url, storage_key, sort_order)
           values (
-            ${req.hotelId}, ${id}, ${body.dataUrl},
+            ${req.hotelId}, ${id}, ${dataUrl}, ${url}, ${storageKey},
             (select coalesce(max(sort_order) + 1, 0) from room_type_photos where room_type_id = ${id})
           )
-          returning id, data_url, sort_order
-        `;
-        return row;
-      });
+          returning id, coalesce(url, data_url) as data_url, sort_order
+        `,
+      );
 
-      if (!photo) return reply.code(404).send({ error: "Room type not found" });
       return reply.code(201).send(photo);
     },
   );
@@ -119,10 +151,18 @@ export async function roomTypeRoutes(app: FastifyInstance) {
     async (req, reply) => {
       const { id } = req.params as { id: string };
       const rows = await withTenant(req.hotelId, (tx) =>
-        tx`delete from room_type_photos where id = ${id} returning id`,
+        tx`delete from room_type_photos where id = ${id} returning id, storage_key`,
       );
       if (rows.length === 0)
         return reply.code(404).send({ error: "Photo not found" });
+      // Best-effort removal of the stored object (legacy base64 rows have none).
+      const key = rows[0].storage_key as string | null;
+      if (key) {
+        await deleteObject(key).catch((err) => {
+          // eslint-disable-next-line no-console
+          console.warn("[r2] photo delete failed:", (err as Error).message);
+        });
+      }
       return reply.code(204).send();
     },
   );
