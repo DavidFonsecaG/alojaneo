@@ -1,6 +1,10 @@
-import { Link, Outlet } from "react-router-dom";
+import { Link, NavLink, Outlet } from "react-router-dom";
 import { useAuth } from "../lib/auth";
 import { Button } from "./ui";
+
+const navClass = ({ isActive }: { isActive: boolean }) =>
+  "text-sm font-medium transition-colors " +
+  (isActive ? "text-foreground" : "text-muted-foreground hover:text-foreground");
 
 export function Layout() {
   const { logout } = useAuth();
@@ -21,9 +25,17 @@ export function Layout() {
               <div className="text-xs text-muted-foreground">Platform admin</div>
             </div>
           </Link>
-          <Button type="button" variant="outline" size="sm" onClick={logout}>
-            Log out
-          </Button>
+          <nav className="flex items-center gap-5">
+            <NavLink to="/" end className={navClass}>
+              Hotels
+            </NavLink>
+            <NavLink to="/settings" className={navClass}>
+              Settings
+            </NavLink>
+            <Button type="button" variant="outline" size="sm" onClick={logout}>
+              Log out
+            </Button>
+          </nav>
         </div>
       </header>
       <main className="mx-auto max-w-5xl px-4 py-6">

@@ -4,6 +4,7 @@ import { Layout } from "./components/Layout";
 import { LoginPage } from "./pages/LoginPage";
 import { HotelsPage } from "./pages/HotelsPage";
 import { HotelDetailPage } from "./pages/HotelDetailPage";
+import { SettingsPage } from "./pages/SettingsPage";
 
 export function App() {
   const { isAuthenticated } = useAuth();
@@ -22,6 +23,7 @@ export function App() {
       <Route element={<Layout />}>
         <Route index element={<HotelsPage />} />
         <Route path="/hotels/:id" element={<HotelDetailPage />} />
+        <Route path="/settings" element={<SettingsPage />} />
       </Route>
       <Route path="*" element={<Navigate to="/" replace />} />
     </Routes>

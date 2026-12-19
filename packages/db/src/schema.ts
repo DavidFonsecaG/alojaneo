@@ -20,6 +20,10 @@ export const hotels = pgTable("hotels", {
   taxRate: integer("tax_rate"), // basis points (e.g. 1500 = 15.00% IVA)
   tourismTaxRate: integer("tourism_tax_rate"), // optional local tourism tax, basis points
   currency: text("currency").notNull().default("USD"),
+  // Platform-owner lifecycle (migration 0013): 'active' | 'suspended'.
+  // Suspended hotels can't issue staff logins and are hidden from the public
+  // booking engine.
+  status: text("status").notNull().default("active"),
   // Public booking-engine branding (see migration 0007). bannerUrl is a base64
   // data URL for the MVP (same approach as room_type_photos); accentColor is a
   // "#rrggbb" hex the engine maps onto its theme tokens.
@@ -318,4 +322,16 @@ export const paymentWebhookEvents = pgTable("payment_webhook_events", {
     .notNull()
     .defaultNow(),
   processedAt: timestamp("processed_at", { withTimezone: true }),
+});
+
+// Global, platform-wide settings (migration 0014). Single row (id = 1), not
+// tenant-scoped (no RLS) — managed from the admin/owner console.
+export const platformSettings = pgTable("platform_settings", {
+  id: integer("id").primaryKey().default(1),
+  signupsOpen: boolean("signups_open").notNull().default(true),
+  defaultCurrency: text("default_currency").notNull().default("USD"),
+  announcement: text("announcement"),
+  updatedAt: timestamp("updated_at", { withTimezone: true })
+    .notNull()
+    .defaultNow(),
 });

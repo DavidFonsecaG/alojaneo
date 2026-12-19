@@ -59,7 +59,7 @@ export async function publicBookingRoutes(app: FastifyInstance) {
              deposit_policy_type, deposit_percentage,
              payment_provider, payment_public_key, payment_enabled
       from hotels
-      where slug = ${hotelSlug}
+      where slug = ${hotelSlug} and status = 'active'
     `;
 
     if (!hotel) {
@@ -104,7 +104,7 @@ export async function publicBookingRoutes(app: FastifyInstance) {
     const [hotel] = await sqlUnscoped`
       select id, name, slug, currency
       from hotels
-      where slug = ${hotelSlug}
+      where slug = ${hotelSlug} and status = 'active'
     `;
 
     if (!hotel) {
@@ -210,7 +210,7 @@ export async function publicBookingRoutes(app: FastifyInstance) {
     const [hotel] = await sqlUnscoped`
       select id, name, slug, currency, deposit_policy_type, deposit_percentage
       from hotels
-      where slug = ${hotelSlug}
+      where slug = ${hotelSlug} and status = 'active'
     `;
 
     if (!hotel) {

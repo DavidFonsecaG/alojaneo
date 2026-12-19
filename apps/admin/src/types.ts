@@ -7,6 +7,8 @@ export interface PlatformToken {
   token: string;
 }
 
+export type HotelStatus = "active" | "suspended";
+
 // GET /platform/hotels
 export interface PlatformHotel {
   id: string;
@@ -15,6 +17,7 @@ export interface PlatformHotel {
   currency: string;
   deposit_policy_type: string;
   deposit_percentage: number | null;
+  status: HotelStatus;
   has_banner: boolean;
   booking_seq: number;
   created_at: string;
@@ -35,8 +38,17 @@ export interface PlatformHotelDetail {
   currency: string;
   deposit_policy_type: string;
   deposit_percentage: number | null;
+  status: HotelStatus;
   booking_seq: number;
   created_at: string;
   users: HotelMember[];
   counts: { rooms: number; reservations: number; guests: number };
+}
+
+// GET /platform/settings
+export interface PlatformSettings {
+  signups_open: boolean;
+  default_currency: string;
+  announcement: string | null;
+  updated_at: string | null;
 }

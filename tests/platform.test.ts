@@ -149,4 +149,182 @@ describe("platform owner console", () => {
     });
     expect(gone.statusCode).toBe(404);
   });
+
+  it("edits a hotel's config", async () => {
+    const created = JSON.parse(
+      (
+        await app.inject({
+          method: "POST",
+          url: "/platform/hotels",
+          headers: plat(),
+          payload: {
+            name: "Edit Me",
+            slug: `edit-${ts}`,
+            adminEmail: `edit-admin-${ts}@test.com`,
+            adminPassword: "editpass1",
+          },
+        })
+      ).body,
+    );
+
+    const res = await app.inject({
+      method: "PATCH",
+      url: `/platform/hotels/${created.id}`,
+      headers: plat(),
+      payload: {
+        name: "Edited",
+        currency: "PEN",
+        depositPolicyType: "percentage",
+        depositPercentage: 30,
+      },
+    });
+    expect(res.statusCode).toBe(200);
+    const b = JSON.parse(res.body);
+    expect(b.name).toBe("Edited");
+    expect(b.currency).toBe("PEN");
+    expect(b.deposit_policy_type).toBe("percentage");
+    expect(b.deposit_percentage).toBe(30);
+  });
+
+  it("suspends a hotel: blocks staff login and hides the public page", async () => {
+    const slug = `susp-${ts}`;
+    const adminEmail = `susp-admin-${ts}@test.com`;
+    const created = JSON.parse(
+      (
+        await app.inject({
+          method: "POST",
+          url: "/platform/hotels",
+          headers: plat(),
+          payload: {
+            name: "Suspendable",
+            slug,
+            adminEmail,
+            adminPassword: "susppass1",
+          },
+        })
+      ).body,
+    );
+
+    // Active: login step 1 issues a code.
+    const before = await app.inject({
+      method: "POST",
+      url: "/auth/login",
+      payload: { email: adminEmail, password: "susppass1" },
+    });
+    expect(before.statusCode).toBe(200);
+
+    // Suspend.
+    const susp = await app.inject({
+      method: "PATCH",
+      url: `/platform/hotels/${created.id}`,
+      headers: plat(),
+      payload: { status: "suspended" },
+    });
+    expect(susp.statusCode).toBe(200);
+    expect(JSON.parse(susp.body).status).toBe("suspended");
+
+    // Staff login now blocked; public page hidden.
+    const login = await app.inject({
+      method: "POST",
+      url: "/auth/login",
+      payload: { email: adminEmail, password: "susppass1" },
+    });
+    expect(login.statusCode).toBe(403);
+    const pub = await app.inject({ method: "GET", url: `/public/${slug}` });
+    expect(pub.statusCode).toBe(404);
+
+    // Reactivate restores access.
+    await app.inject({
+      method: "PATCH",
+      url: `/platform/hotels/${created.id}`,
+      headers: plat(),
+      payload: { status: "active" },
+    });
+    const relogin = await app.inject({
+      method: "POST",
+      url: "/auth/login",
+      payload: { email: adminEmail, password: "susppass1" },
+    });
+    expect(relogin.statusCode).toBe(200);
+  });
+
+  it("adds a user to a hotel and rejects duplicate emails", async () => {
+    const created = JSON.parse(
+      (
+        await app.inject({
+          method: "POST",
+          url: "/platform/hotels",
+          headers: plat(),
+          payload: {
+            name: "Team Hotel",
+            slug: `team-${ts}`,
+            adminEmail: `team-admin-${ts}@test.com`,
+            adminPassword: "teampass1",
+          },
+        })
+      ).body,
+    );
+
+    const add = await app.inject({
+      method: "POST",
+      url: `/platform/hotels/${created.id}/users`,
+      headers: plat(),
+      payload: {
+        email: `team-member-${ts}@test.com`,
+        password: "memberpass1",
+        role: "general",
+      },
+    });
+    expect(add.statusCode).toBe(201);
+
+    const detail = JSON.parse(
+      (
+        await app.inject({
+          method: "GET",
+          url: `/platform/hotels/${created.id}`,
+          headers: plat(),
+        })
+      ).body,
+    );
+    expect(detail.users).toHaveLength(2);
+
+    const dup = await app.inject({
+      method: "POST",
+      url: `/platform/hotels/${created.id}/users`,
+      headers: plat(),
+      payload: { email: `team-member-${ts}@test.com`, password: "memberpass1" },
+    });
+    expect(dup.statusCode).toBe(409);
+  });
+
+  it("reads and updates the platform announcement", async () => {
+    // Only the inert 'announcement' field is exercised here: signups_open and
+    // default_currency are a shared singleton that parallel suites depend on.
+    const get = await app.inject({
+      method: "GET",
+      url: "/platform/settings",
+      headers: plat(),
+    });
+    expect(get.statusCode).toBe(200);
+    expect(JSON.parse(get.body)).toHaveProperty("signups_open");
+
+    const msg = `Maintenance window ${ts}`;
+    const set = await app.inject({
+      method: "PATCH",
+      url: "/platform/settings",
+      headers: plat(),
+      payload: { announcement: msg },
+    });
+    expect(set.statusCode).toBe(200);
+    expect(JSON.parse(set.body).announcement).toBe(msg);
+
+    // Clear it again.
+    const clear = await app.inject({
+      method: "PATCH",
+      url: "/platform/settings",
+      headers: plat(),
+      payload: { announcement: null },
+    });
+    expect(JSON.parse(clear.body).announcement).toBeNull();
+  });
 });

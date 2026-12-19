@@ -95,10 +95,17 @@ async function createHotelWithAdmin(
     slug = `${base}-${n}`;
   }
 
+  // New hotels adopt the platform default currency (admin-configurable).
+  const [ps] = await sqlUnscoped`
+    select default_currency from platform_settings where id = 1
+  `;
+  const currency = (ps?.default_currency as string) ?? "USD";
+
   const insert = (hotelSlug: string) =>
     sqlUnscoped.begin(async (tx) => {
       const [hotel] = await tx`
-        insert into hotels (name, slug) values (${hotelName}, ${hotelSlug})
+        insert into hotels (name, slug, currency)
+        values (${hotelName}, ${hotelSlug}, ${currency})
         returning id, name, slug
       `;
       await tx`select set_config('app.current_hotel_id', ${hotel.id}, true)`;
@@ -133,6 +140,16 @@ export async function authRoutes(app: FastifyInstance) {
   // fake or mistyped email leaves no orphan account.
   app.post("/auth/signup", async (req, reply) => {
     const body = signupSchema.parse(req.body);
+
+    // Honour the platform-wide "signups open" switch (closed beta / maintenance).
+    const [settings] = await sqlUnscoped`
+      select signups_open from platform_settings where id = 1
+    `;
+    if (settings && settings.signups_open === false) {
+      return reply
+        .code(403)
+        .send({ error: "New signups are currently closed." });
+    }
 
     const existing = await sqlUnscoped`
       select id from users where email = ${body.email}
@@ -226,11 +243,19 @@ export async function authRoutes(app: FastifyInstance) {
     // Only members can log into the staff app — check before spending a code.
     const [membership] = await withUserContext(
       user.id,
-      (tx) =>
-        tx`select 1 from hotel_users where user_id = ${user.id} limit 1`,
+      (tx) => tx`
+        select h.status from hotel_users hu
+        join hotels h on h.id = hu.hotel_id
+        where hu.user_id = ${user.id} limit 1
+      `,
     );
     if (!membership) {
       return reply.code(403).send({ error: "User has no hotel membership" });
+    }
+    if (membership.status === "suspended") {
+      return reply
+        .code(403)
+        .send({ error: "This hotel is suspended. Please contact support." });
     }
 
     try {
@@ -261,10 +286,17 @@ export async function authRoutes(app: FastifyInstance) {
     // See the hotel_users_self_lookup RLS policy for why this uses
     // withUserContext rather than a plain unscoped query.
     const [membership] = await withUserContext(user.id, (tx) => tx`
-      select hotel_id, role, permissions from hotel_users where user_id = ${user.id} limit 1
+      select hu.hotel_id, hu.role, hu.permissions, h.status
+      from hotel_users hu join hotels h on h.id = hu.hotel_id
+      where hu.user_id = ${user.id} limit 1
     `);
     if (!membership) {
       return reply.code(403).send({ error: "User has no hotel membership" });
+    }
+    if (membership.status === "suspended") {
+      return reply
+        .code(403)
+        .send({ error: "This hotel is suspended. Please contact support." });
     }
 
     const token = signToken({
@@ -320,10 +352,17 @@ export async function authRoutes(app: FastifyInstance) {
     `;
 
     const [membership] = await withUserContext(user.id, (tx) => tx`
-      select hotel_id, role, permissions from hotel_users where user_id = ${user.id} limit 1
+      select hu.hotel_id, hu.role, hu.permissions, h.status
+      from hotel_users hu join hotels h on h.id = hu.hotel_id
+      where hu.user_id = ${user.id} limit 1
     `);
     if (!membership) {
       return reply.code(403).send({ error: "User has no hotel membership" });
+    }
+    if (membership.status === "suspended") {
+      return reply
+        .code(403)
+        .send({ error: "This hotel is suspended. Please contact support." });
     }
 
     const token = signToken({

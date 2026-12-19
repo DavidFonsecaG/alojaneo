@@ -81,5 +81,7 @@ export const api = {
   get: <T>(path: string) => apiRequest<T>(path),
   post: <T>(path: string, body?: unknown, opts?: RequestOptions) =>
     apiRequest<T>(path, { ...opts, method: "POST", body }),
+  patch: <T>(path: string, body?: unknown, opts?: RequestOptions) =>
+    apiRequest<T>(path, { ...opts, method: "PATCH", body }),
   del: <T>(path: string) => apiRequest<T>(path, { method: "DELETE" }),
 };
