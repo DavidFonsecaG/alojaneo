@@ -21,7 +21,17 @@ import { platformRoutes } from "./routes/platform.js";
 import { internalRoutes } from "./routes/internal.js";
 
 export function buildApp() {
-  const app = Fastify({ logger: false });
+  const app = Fastify({
+    // Structured request logging in real runs (captured by the host), off under
+    // tests to keep output clean. Redact bearer tokens so they never hit logs.
+    logger:
+      process.env.NODE_ENV === "test"
+        ? false
+        : {
+            level: process.env.LOG_LEVEL ?? "info",
+            redact: ["req.headers.authorization"],
+          },
+  });
 
   // CORS. In production set CORS_ORIGINS to a comma-separated allowlist of the
   // front-end origins (e.g. https://app.alojaneo.com,https://book.alojaneo.com,
