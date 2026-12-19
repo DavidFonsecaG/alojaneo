@@ -1,0 +1,59 @@
+name: CI
+
+# Typecheck every app and run the API test suite (against a real Postgres, as
+# the suite requires) on pushes and PRs to main.
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: hotel_dev
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+      - run: corepack enable
+      - run: pnpm install --frozen-lockfile
+
+      # The frontends build with `tsc --noEmit` so they typecheck strictly here.
+      # The API isn't strict-typechecked (it runs via tsx and has a known
+      # postgres.js generic quirk); the test suite below exercises it instead.
+      - name: Typecheck frontends
+        run: |
+          pnpm --filter @alojaneo/web exec tsc -p tsconfig.json --noEmit
+          pnpm --filter @alojaneo/booking exec tsc -p tsconfig.json --noEmit
+          pnpm --filter @alojaneo/admin exec tsc -p tsconfig.json --noEmit
+          pnpm --filter @alojaneo/marketing exec tsc -p tsconfig.json --noEmit
+
+      - name: Apply migrations (as the postgres superuser; creates app_user)
+        run: pnpm --filter @alojaneo/db migrate "postgresql://postgres:postgres@localhost:5432/hotel_dev"
+
+      - name: Run API tests
+        env:
+          PGHOST: localhost
+          PGPORT: "5432"
+          PGDATABASE: hotel_dev
+          PGUSER: app_user
+          PGPASSWORD: app_user_pw
+        run: pnpm --filter @alojaneo/api test
