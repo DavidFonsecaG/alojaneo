@@ -1,0 +1,29 @@
+name: Migrate database
+
+# Run the hand-written SQL migrations against a target database, on demand.
+#
+# Setup (once): add a repository secret MIGRATE_DATABASE_URL set to the
+# database's connection string that connects as the OWNER — e.g. Render's
+# "External Database URL" from the alojaneo-db page. The migrate script is
+# idempotent (it records applied files in a _migrations table), so re-running
+# only applies what's new. External hosts get TLS automatically.
+#
+# Trigger: Actions tab -> "Migrate database" -> Run workflow.
+
+on:
+  workflow_dispatch:
+
+jobs:
+  migrate:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+      - run: corepack enable
+      - run: pnpm install --frozen-lockfile
+      - name: Apply migrations
+        env:
+          MIGRATE_DATABASE_URL: ${{ secrets.MIGRATE_DATABASE_URL }}
+        run: pnpm --filter @alojaneo/db migrate "$MIGRATE_DATABASE_URL"
