@@ -50,6 +50,11 @@ services:
         generateValue: true # generated once and kept — never rotate, or stored gateway keys can't be decrypted
       - key: CORS_ORIGINS
         value: https://app.alojaneo.com,https://book.alojaneo.com,https://admin.alojaneo.com
+      # Public base URL of this API — used to build the payment webhook URL that
+      # admins paste into the gateway dashboard (Kushki/Payphone). Without it the
+      # webhook URL falls back to localhost.
+      - key: API_PUBLIC_URL
+        value: https://api.alojaneo.com
       - key: RESEND_API_KEY
         sync: false # paste your Resend key
       - key: MAIL_FROM
