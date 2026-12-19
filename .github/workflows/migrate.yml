@@ -31,4 +31,7 @@ jobs:
           # to resync app_user with the API's PGPASSWORD. Leave it unset for a
           # plain migration run — the password step is skipped.
           APP_USER_PASSWORD: ${{ secrets.APP_USER_PASSWORD }}
+          # Optional: when set, flags that user as is_platform_owner (admin-app
+          # access). Sign the account up first; a non-existent email is a no-op.
+          PLATFORM_OWNER_EMAIL: ${{ secrets.PLATFORM_OWNER_EMAIL }}
         run: pnpm --filter @alojaneo/db migrate "$MIGRATE_DATABASE_URL"

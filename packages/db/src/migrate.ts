@@ -20,6 +20,8 @@ import postgres from "postgres";
 // Run as the database OWNER (it needs to create roles/tables), not app_user.
 //   --list                  print the migrations in order and exit (no connection)
 //   APP_USER_PASSWORD=...    after migrating, set app_user's password (production)
+//   PLATFORM_OWNER_EMAIL=... after migrating, flag that user is_platform_owner
+//                            (grants admin-app access; sign the account up first)
 
 const args = process.argv.slice(2);
 const listOnly = args.includes("--list");
@@ -97,6 +99,22 @@ async function main() {
     const literal = "'" + appPw.replace(/'/g, "''") + "'";
     await sql.unsafe(`alter role app_user password ${literal}`);
     console.log("Set app_user password from APP_USER_PASSWORD.");
+  }
+
+  // Grant platform-owner (admin app) access to an existing user, by email, set
+  // via PLATFORM_OWNER_EMAIL. Idempotent; a non-existent email updates 0 rows
+  // (sign that account up first, then re-run). Bind param — the value is never
+  // interpolated into SQL text.
+  const ownerEmail = process.env.PLATFORM_OWNER_EMAIL;
+  if (ownerEmail) {
+    const res = await sql`
+      update users set is_platform_owner = true where email = ${ownerEmail}
+    `;
+    console.log(
+      res.count > 0
+        ? `Granted platform-owner to ${res.count} user(s) from PLATFORM_OWNER_EMAIL.`
+        : "PLATFORM_OWNER_EMAIL matched no user — sign that account up first, then re-run.",
+    );
   }
 
   await sql.end();
