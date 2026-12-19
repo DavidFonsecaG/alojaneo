@@ -54,6 +54,21 @@ services:
         sync: false # paste your Resend key
       - key: MAIL_FROM
         value: Alojaneo <login@alojaneo.com>
+      - key: CRON_SECRET
+        generateValue: true # guards POST /internal/reconcile; use it as the x-cron-secret header
+      # Object storage for room-type photos (Cloudflare R2). Bucket is created;
+      # create an R2 S3 API token + enable public access, then fill these in.
+      # Leave unset and the API keeps storing photos inline (base64) — no break.
+      - key: R2_BUCKET
+        value: alojaneo-room-photos
+      - key: R2_ACCOUNT_ID
+        sync: false
+      - key: R2_ACCESS_KEY_ID
+        sync: false
+      - key: R2_SECRET_ACCESS_KEY
+        sync: false
+      - key: R2_PUBLIC_BASE_URL
+        sync: false # e.g. the bucket's r2.dev URL, or a custom domain like https://cdn.alojaneo.com
       - key: NODE_VERSION
         value: "20"
 # ── First-deploy steps ──────────────────────────────────────────────────────

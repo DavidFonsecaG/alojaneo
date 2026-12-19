@@ -36,10 +36,19 @@ if (listOnly) {
   process.exit(0);
 }
 
-// A connection string (Render/Neon/etc.) is external, so require TLS; PG* env
-// is local/internal unless PGSSLMODE says otherwise.
+// TLS for a connection string: an external host (has dots, e.g. Render's
+// *.ohio-postgres.render.com or Neon) needs TLS; an internal host (Render's
+// bare `dpg-xxx-a` used from inside its network, e.g. Shell / pre-deploy) does
+// not. PG* env is local/internal unless PGSSLMODE says otherwise.
+function sslForUrl(url: string): "require" | undefined {
+  try {
+    return new URL(url).hostname.includes(".") ? "require" : undefined;
+  } catch {
+    return "require";
+  }
+}
 const sql = connArg
-  ? postgres(connArg, { max: 1, ssl: "require", onnotice: () => {} })
+  ? postgres(connArg, { max: 1, ssl: sslForUrl(connArg), onnotice: () => {} })
   : postgres({
       host: process.env.PGHOST ?? "localhost",
       port: Number(process.env.PGPORT ?? 5432),

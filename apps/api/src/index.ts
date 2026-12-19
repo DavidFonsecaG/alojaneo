@@ -18,6 +18,7 @@ import { meRoutes } from "./routes/me.js";
 import { publicBookingRoutes } from "./routes/publicBooking.js";
 import { webhookRoutes } from "./routes/webhooks.js";
 import { platformRoutes } from "./routes/platform.js";
+import { internalRoutes } from "./routes/internal.js";
 
 export function buildApp() {
   const app = Fastify({ logger: false });
@@ -72,6 +73,7 @@ export function buildApp() {
   app.register(publicBookingRoutes);
   app.register(webhookRoutes);
   app.register(platformRoutes);
+  app.register(internalRoutes); // secret-guarded scheduled maintenance
 
   // Authenticated routes
   app.register(roomTypeRoutes);
@@ -91,6 +93,19 @@ export function buildApp() {
 }
 
 if (process.env.NODE_ENV !== "test") {
+  // A stray rejected promise (e.g. a fire-and-forget email send) must not take
+  // the whole API down — log it and keep serving. A truly uncaught exception
+  // leaves the process in an unknown state, so log and exit for a clean restart.
+  process.on("unhandledRejection", (reason) => {
+    // eslint-disable-next-line no-console
+    console.error("[api] unhandledRejection:", reason);
+  });
+  process.on("uncaughtException", (err) => {
+    // eslint-disable-next-line no-console
+    console.error("[api] uncaughtException:", err);
+    process.exit(1);
+  });
+
   const app = buildApp();
   // Hosts (Render, Fly, Railway, …) inject PORT and expect the app to bind it
   // on 0.0.0.0; fall back to 3001 for local dev.
