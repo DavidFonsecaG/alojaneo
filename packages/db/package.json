@@ -5,6 +5,7 @@
   "main": "src/index.ts",
   "scripts": {
     "migrate": "tsx src/migrate.ts",
+    "cleanup": "tsx src/cleanup-hotel.ts",
     "generate": "drizzle-kit generate",
     "studio": "drizzle-kit studio"
   },

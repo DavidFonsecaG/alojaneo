@@ -1,0 +1,32 @@
+name: Clean up hotel
+
+# One-off maintenance: delete an empty/throwaway tenant hotel (by slug) and its
+# now-orphaned users. Guarded — refuses any hotel that has reservations, and
+# never deletes a platform owner. Uses the same MIGRATE_DATABASE_URL secret as
+# the migrate workflow (owner connection string).
+#
+# Trigger: Actions tab -> "Clean up hotel" -> Run workflow -> enter the slug.
+
+on:
+  workflow_dispatch:
+    inputs:
+      hotel_slug:
+        description: "Slug of the hotel to delete (e.g. smoke-test-hotel)"
+        required: true
+        default: "smoke-test-hotel"
+
+jobs:
+  cleanup:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+      - run: corepack enable
+      - run: pnpm install --frozen-lockfile
+      - name: Delete hotel
+        env:
+          MIGRATE_DATABASE_URL: ${{ secrets.MIGRATE_DATABASE_URL }}
+          CLEANUP_HOTEL_SLUG: ${{ inputs.hotel_slug }}
+        run: pnpm --filter @alojaneo/db cleanup "$MIGRATE_DATABASE_URL"
