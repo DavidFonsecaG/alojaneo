@@ -13,6 +13,7 @@ import {
   DollarSign,
 } from "lucide-react";
 import { PageHeader } from "../components/Layout";
+import { GettingStarted } from "../components/GettingStarted";
 import { StatusBadge } from "../components/StatusBadge";
 import { Button } from "../components/ui/button";
 import { CenteredSpinner, Spinner } from "../components/ui/spinner";
@@ -80,6 +81,8 @@ export function DashboardPage() {
         title="Dashboard"
         description="Welcome back — here's what's happening today."
       />
+
+      <GettingStarted />
 
       {/* KPI strip — today at a glance */}
       <div className="grid animate-fade-in gap-3 sm:grid-cols-2 lg:grid-cols-3 2xl:grid-cols-6">

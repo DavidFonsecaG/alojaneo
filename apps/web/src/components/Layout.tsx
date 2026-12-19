@@ -16,6 +16,7 @@ import {
 import { useAuth } from "../lib/auth";
 import { cn } from "../lib/utils";
 import { AccountMenu, NotificationsBell } from "./SidebarAccount";
+import { AnnouncementBanner } from "./AnnouncementBanner";
 
 interface NavItem {
   to: string;
@@ -181,6 +182,7 @@ export function Layout() {
         </header>
         <PageBarContext.Provider value={barSlot}>
           <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto pr-3 pb-3">
+            <AnnouncementBanner />
             <Outlet />
           </div>
         </PageBarContext.Provider>

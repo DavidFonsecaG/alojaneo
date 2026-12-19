@@ -74,6 +74,15 @@ export function useMe() {
   });
 }
 
+// Platform-wide announcement banner (set by the owner in the admin console).
+export function useAnnouncement() {
+  return useQuery({
+    queryKey: ["announcement"],
+    queryFn: () => api.get<{ announcement: string | null }>("/announcement"),
+    staleTime: 5 * 60_000,
+  });
+}
+
 export interface ChangePasswordInput {
   currentPassword: string;
   newPassword: string;

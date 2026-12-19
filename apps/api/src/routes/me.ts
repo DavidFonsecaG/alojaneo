@@ -31,6 +31,15 @@ export async function meRoutes(app: FastifyInstance) {
     };
   });
 
+  // The platform-wide announcement banner (set by the owner in the admin
+  // console). Any authenticated staff member can read it; null = no banner.
+  app.get("/announcement", async () => {
+    const [s] = await sqlUnscoped`
+      select announcement from platform_settings where id = 1
+    `;
+    return { announcement: (s?.announcement as string | null) ?? null };
+  });
+
   // PATCH /me/password — change your own password. Requires the current
   // password (so a stolen session can't silently lock the owner out), and the
   // new one must actually differ. users has no RLS, so a plain unscoped
