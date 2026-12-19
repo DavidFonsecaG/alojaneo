@@ -151,6 +151,42 @@ describe("tenant isolation through the real API + connection pool", () => {
     expect(JSON.parse(list.body)).toEqual([]);
   });
 
+  it("burns the login code after too many wrong attempts", async () => {
+    const ts = Date.now();
+    const email = `burn-${ts}@test.com`;
+    await signup("Burn Test Hotel", `burn-test-${ts}`, email);
+
+    const loginRes = await app.inject({
+      method: "POST",
+      url: "/auth/login",
+      payload: { email, password: "password123" },
+    });
+    expect(loginRes.statusCode).toBe(200);
+
+    const realCode = getLastDevCode(email);
+    expect(realCode).toBeDefined();
+    // A definitely-wrong code (flip the first digit of the real one).
+    const wrong =
+      String((Number(realCode![0]) + 1) % 10) + realCode!.slice(1);
+
+    // Five wrong guesses are each rejected...
+    for (let i = 0; i < 5; i++) {
+      const r = await app.inject({
+        method: "POST",
+        url: "/auth/verify-code",
+        payload: { email, code: wrong },
+      });
+      expect(r.statusCode).toBe(401);
+    }
+    // ...and the code is now burned — even the correct code no longer works.
+    const after = await app.inject({
+      method: "POST",
+      url: "/auth/verify-code",
+      payload: { email, code: realCode },
+    });
+    expect(after.statusCode).toBe(401);
+  });
+
   it("rejects login with the wrong password", async () => {
     const ts = Date.now();
     const email = `wrongpw-${ts}@test.com`;
