@@ -143,6 +143,7 @@ export function LoginPage() {
   const [code, setCode] = useState("");
   const [hotelName, setHotelName] = useState("");
   const [ticket, setTicket] = useState("");
+  const [agreed, setAgreed] = useState(false);
 
   const redirectTo =
     (location.state as LocationState)?.from?.pathname ?? "/reservations";
@@ -171,6 +172,10 @@ export function LoginPage() {
         await resetPassword(email, code, newPassword);
         navigate(redirectTo, { replace: true });
       } else if (isSignup && step === "credentials") {
+        if (!agreed) {
+          setError("Please accept the Terms and Privacy Policy to continue.");
+          return;
+        }
         // Step 1: email a verification code, then move to the code step.
         const res = await signup({ hotelName, email, password });
         setEmail(res.email);
@@ -204,6 +209,10 @@ export function LoginPage() {
     setError(null);
     if (isSignup && !hotelName.trim()) {
       setError("Enter your hotel name first, then continue with Google.");
+      return;
+    }
+    if (isSignup && !agreed) {
+      setError("Please accept the Terms and Privacy Policy to continue.");
       return;
     }
     setSubmitting(true);
@@ -433,6 +442,38 @@ export function LoginPage() {
                   </div>
                 )}
               </>
+            )}
+
+            {isSignup && !codeStep && (
+              <label className="flex items-start gap-2 text-sm text-muted-foreground">
+                <input
+                  type="checkbox"
+                  checked={agreed}
+                  onChange={(e) => setAgreed(e.target.checked)}
+                  className="mt-0.5 h-4 w-4 accent-primary"
+                />
+                <span>
+                  I agree to the{" "}
+                  <a
+                    href="https://alojaneo.com/terms"
+                    target="_blank"
+                    rel="noreferrer"
+                    className="font-medium text-foreground hover:underline"
+                  >
+                    Terms
+                  </a>{" "}
+                  and{" "}
+                  <a
+                    href="https://alojaneo.com/privacy"
+                    target="_blank"
+                    rel="noreferrer"
+                    className="font-medium text-foreground hover:underline"
+                  >
+                    Privacy Policy
+                  </a>
+                  .
+                </span>
+              </label>
             )}
 
             {error && (
