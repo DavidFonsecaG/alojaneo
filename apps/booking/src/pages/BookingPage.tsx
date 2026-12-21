@@ -499,6 +499,25 @@ function Shell({
               Alojaneo
             </span>
           </div>
+          <div className="mt-2 flex items-center justify-center gap-3 text-xs text-muted-foreground">
+            <a
+              href="https://alojaneo.com/privacy"
+              target="_blank"
+              rel="noreferrer"
+              className="hover:text-foreground"
+            >
+              Privacy
+            </a>
+            <span aria-hidden>·</span>
+            <a
+              href="https://alojaneo.com/terms"
+              target="_blank"
+              rel="noreferrer"
+              className="hover:text-foreground"
+            >
+              Terms
+            </a>
+          </div>
         </footer>
       )}
     </div>
