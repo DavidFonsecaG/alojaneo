@@ -6,6 +6,7 @@ import { HowItWorks } from "./components/HowItWorks";
 import { EmbedShowcase } from "./components/EmbedShowcase";
 import { CtaBand } from "./components/CtaBand";
 import { SiteFooter } from "./components/SiteFooter";
+import { CookieNotice } from "./components/CookieNotice";
 
 export function App() {
   return (
@@ -20,6 +21,7 @@ export function App() {
         <CtaBand />
       </main>
       <SiteFooter />
+      <CookieNotice />
     </div>
   );
 }

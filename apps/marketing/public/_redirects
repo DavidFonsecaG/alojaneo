@@ -1,2 +1,3 @@
-# Cloudflare Pages SPA fallback: serve index.html for client-side routes.
-/*    /index.html   200
+# Marketing is a single-page site (just "/") plus standalone static pages
+# (privacy/terms/cookies). No SPA catch-all, so those static pages resolve and
+# unknown paths fall through to Cloudflare Pages' 404.html.

@@ -18,6 +18,14 @@ const COLS: { heading: string; links: { label: string; href: string; external?: 
       { label: "Staff login", href: APP_URL, external: true },
     ],
   },
+  {
+    heading: "Legal",
+    links: [
+      { label: "Privacy", href: "/privacy" },
+      { label: "Terms", href: "/terms" },
+      { label: "Cookies", href: "/cookies" },
+    ],
+  },
 ];
 
 export function SiteFooter() {
