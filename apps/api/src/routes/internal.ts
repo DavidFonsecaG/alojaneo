@@ -1,6 +1,16 @@
 import type { FastifyInstance } from "fastify";
+import { timingSafeEqual } from "node:crypto";
 import { sqlUnscoped } from "../db.js";
 import { reconcileHotelPayments } from "../payments/reconcile.js";
+
+// Constant-time string compare (avoids leaking the secret via timing). Returns
+// false on any length mismatch without branching on content.
+function safeEqual(a: string, b: string): boolean {
+  const ab = Buffer.from(a);
+  const bb = Buffer.from(b);
+  if (ab.length !== bb.length) return false;
+  return timingSafeEqual(ab, bb);
+}
 
 // Scheduled-maintenance endpoints, guarded by a shared secret (CRON_SECRET)
 // rather than a user JWT — meant to be hit by an external scheduler (a free
@@ -16,7 +26,8 @@ export async function internalRoutes(app: FastifyInstance) {
         .code(503)
         .send({ error: "Reconcile disabled (CRON_SECRET not set)." });
     }
-    if (req.headers["x-cron-secret"] !== secret) {
+    const provided = req.headers["x-cron-secret"];
+    if (typeof provided !== "string" || !safeEqual(provided, secret)) {
       return reply.code(401).send({ error: "Unauthorized" });
     }
 

@@ -2,6 +2,8 @@ import type { FastifyInstance } from "fastify";
 import { z } from "zod";
 import { sqlUnscoped } from "../db.js";
 import { requireAuth } from "../middleware/requireAuth.js";
+import { requirePermission } from "../middleware/requirePermission.js";
+import { parseDataUrl, sniffImageType } from "../storage/r2.js";
 
 const updateSettingsSchema = z
   .object({
@@ -45,6 +47,13 @@ const PROFILE_BODY_LIMIT = 8 * 1024 * 1024;
 
 export async function hotelSettingsRoutes(app: FastifyInstance) {
   app.addHook("preHandler", requireAuth);
+  // Reads need settings:view, writes need settings:manage (admins bypass).
+  app.addHook("preHandler", (req, reply) =>
+    requirePermission("settings", req.method === "GET" ? "view" : "manage")(
+      req,
+      reply,
+    ),
+  );
 
   app.get("/hotel/settings", async (req, reply) => {
     const [settings] = await sqlUnscoped`
@@ -100,6 +109,19 @@ export async function hotelSettingsRoutes(app: FastifyInstance) {
     { bodyLimit: PROFILE_BODY_LIMIT },
     async (req, reply) => {
       const body = updateProfileSchema.parse(req.body);
+
+      // If a banner is supplied inline (data URL), validate it's a real raster
+      // image by magic bytes and normalize it (blocks SVG/HTML XSS payloads).
+      if (body.bannerUrl && body.bannerUrl.startsWith("data:")) {
+        const parsed = parseDataUrl(body.bannerUrl);
+        const t = parsed && sniffImageType(parsed.bytes);
+        if (!t || !parsed) {
+          return reply.code(400).send({
+            error: "Unsupported banner image. Use JPEG, PNG, WebP, or GIF.",
+          });
+        }
+        body.bannerUrl = `data:${t};base64,${parsed.bytes.toString("base64")}`;
+      }
 
       // name/slug use coalesce (only overwrite when provided). banner_url and
       // accent_color must also support *clearing*, so an empty string maps to

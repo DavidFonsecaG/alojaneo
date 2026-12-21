@@ -1,7 +1,25 @@
 import bcrypt from "bcryptjs";
 import jwt from "jsonwebtoken";
 
-const JWT_SECRET = process.env.JWT_SECRET ?? "dev-secret-change-in-production";
+// The JWT secret signs every session + platform-owner token. A known default in
+// production would let anyone forge tokens for any hotel/role, so we fail fast if
+// it's unset in prod (mirrors the PAYMENTS_ENC_KEY check). Dev/test fall back with
+// a warning so local runs work.
+function resolveJwtSecret(): string {
+  const secret = process.env.JWT_SECRET;
+  if (secret && secret.length >= 16) return secret;
+  if (process.env.NODE_ENV === "production") {
+    throw new Error(
+      "JWT_SECRET must be set (16+ chars) in production — refusing to sign tokens with a default secret.",
+    );
+  }
+  // eslint-disable-next-line no-console
+  console.warn(
+    "[security] JWT_SECRET is unset — using an insecure dev secret. Set it before production.",
+  );
+  return "dev-secret-change-in-production-insecure";
+}
+const JWT_SECRET = resolveJwtSecret();
 
 export type TokenPayload = {
   userId: string;

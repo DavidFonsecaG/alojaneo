@@ -1,6 +1,8 @@
 import "./env.js"; // load .env before anything reads process.env
 import Fastify from "fastify";
 import cors from "@fastify/cors";
+import helmet from "@fastify/helmet";
+import rateLimit from "@fastify/rate-limit";
 import { ZodError } from "zod";
 import { authRoutes } from "./routes/auth.js";
 import { roomTypeRoutes } from "./routes/roomTypes.js";
@@ -33,6 +35,24 @@ export function buildApp() {
           },
   });
 
+  // Security headers. The API serves JSON, so no HTML CSP is needed; helmet
+  // still sets HSTS, X-Content-Type-Options, frameguard, Referrer-Policy, etc.
+  app.register(helmet, {
+    contentSecurityPolicy: false,
+    crossOriginEmbedderPolicy: false,
+  });
+
+  // Baseline per-IP rate limiting against brute-force/abuse. Sensitive auth +
+  // booking routes set tighter per-route limits via `config.rateLimit`. Off
+  // under tests (app.inject fires many requests rapidly).
+  if (process.env.NODE_ENV !== "test") {
+    app.register(rateLimit, {
+      global: true,
+      max: 200,
+      timeWindow: "1 minute",
+    });
+  }
+
   // CORS. In production set CORS_ORIGINS to a comma-separated allowlist of the
   // front-end origins (e.g. https://app.alojaneo.com,https://book.alojaneo.com,
   // https://admin.alojaneo.com). The embedded booking engine runs inside an
@@ -45,8 +65,17 @@ export function buildApp() {
     .split(",")
     .map((s) => s.trim())
     .filter(Boolean);
+  // In production, never reflect an arbitrary Origin: if CORS_ORIGINS is unset,
+  // deny cross-origin browser requests (same-origin and no-Origin callers like
+  // webhooks are unaffected). Dev reflects any origin for convenience.
+  const corsOrigin =
+    corsOrigins.length > 0
+      ? corsOrigins
+      : process.env.NODE_ENV === "production"
+        ? false
+        : true;
   app.register(cors, {
-    origin: corsOrigins.length > 0 ? corsOrigins : true,
+    origin: corsOrigin,
     methods: ["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
     allowedHeaders: ["Content-Type", "Authorization"],
     maxAge: 86_400,

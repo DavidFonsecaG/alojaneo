@@ -68,7 +68,7 @@ const updateSettingsSchema = z
 // data routes are gated to the owner.
 export async function platformRoutes(app: FastifyInstance) {
   // ── Owner login (public, same OTP flow, owner-only) ────────────────
-  app.post("/platform/auth/login", async (req, reply) => {
+  app.post("/platform/auth/login", { config: { rateLimit: { max: 15, timeWindow: "1 minute" } } }, async (req, reply) => {
     const { email, password } = loginSchema.parse(req.body);
     const [user] = await sqlUnscoped`
       select id, email, password_hash, is_platform_owner
@@ -84,7 +84,7 @@ export async function platformRoutes(app: FastifyInstance) {
     return reply.send({ challenge: "code", email: user.email });
   });
 
-  app.post("/platform/auth/verify-code", async (req, reply) => {
+  app.post("/platform/auth/verify-code", { config: { rateLimit: { max: 15, timeWindow: "1 minute" } } }, async (req, reply) => {
     const { email, code } = verifyCodeSchema.parse(req.body);
     const [user] = await sqlUnscoped`
       select id, is_platform_owner from users where email = ${email}

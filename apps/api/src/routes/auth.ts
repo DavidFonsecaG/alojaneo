@@ -147,12 +147,18 @@ async function createHotelWithAdmin(
   }
 }
 
+// Tight per-IP limit for auth endpoints (brute-force / OTP-flood protection).
+// Ignored when @fastify/rate-limit isn't registered (e.g. tests).
+const authLimit = {
+  config: { rateLimit: { max: 15, timeWindow: "1 minute" } },
+};
+
 export async function authRoutes(app: FastifyInstance) {
   // Signup step 1: validate, email a 6-digit code, and return a short-lived
   // signed ticket carrying the pending account. Nothing is written to the DB
   // yet — the hotel is only created once the code is confirmed (step 2), so a
   // fake or mistyped email leaves no orphan account.
-  app.post("/auth/signup", async (req, reply) => {
+  app.post("/auth/signup", authLimit, async (req, reply) => {
     const body = signupSchema.parse(req.body);
 
     // Honour the platform-wide "signups open" switch (closed beta / maintenance).
@@ -196,7 +202,7 @@ export async function authRoutes(app: FastifyInstance) {
 
   // Signup step 2: confirm the emailed code against the ticket, then create the
   // hotel + first admin user and issue the session token.
-  app.post("/auth/signup/verify", async (req, reply) => {
+  app.post("/auth/signup/verify", authLimit, async (req, reply) => {
     const body = signupVerifySchema.parse(req.body);
 
     let ticket;
@@ -253,7 +259,7 @@ export async function authRoutes(app: FastifyInstance) {
   });
 
   // Step 1: check the password, then email a one-time code. No token yet.
-  app.post("/auth/login", async (req, reply) => {
+  app.post("/auth/login", authLimit, async (req, reply) => {
     const body = loginSchema.parse(req.body);
 
     const [user] = await sqlUnscoped`
@@ -294,7 +300,7 @@ export async function authRoutes(app: FastifyInstance) {
   });
 
   // Step 2: verify the emailed code and issue the 24h session token.
-  app.post("/auth/verify-code", async (req, reply) => {
+  app.post("/auth/verify-code", authLimit, async (req, reply) => {
     const body = verifyCodeSchema.parse(req.body);
 
     const [user] = await sqlUnscoped`
@@ -333,7 +339,7 @@ export async function authRoutes(app: FastifyInstance) {
   // Forgot password, step 1: email a reset code. Always responds the same way
   // (and only emails a code when the account actually exists) so the endpoint
   // can't be used to probe which emails are registered.
-  app.post("/auth/forgot-password", async (req, reply) => {
+  app.post("/auth/forgot-password", authLimit, async (req, reply) => {
     const body = forgotPasswordSchema.parse(req.body);
 
     const [user] = await sqlUnscoped`
@@ -357,7 +363,7 @@ export async function authRoutes(app: FastifyInstance) {
   });
 
   // Forgot password, step 2: verify the code, set the new password, and sign in.
-  app.post("/auth/reset-password", async (req, reply) => {
+  app.post("/auth/reset-password", authLimit, async (req, reply) => {
     const body = resetPasswordSchema.parse(req.body);
 
     const [user] = await sqlUnscoped`
@@ -399,7 +405,7 @@ export async function authRoutes(app: FastifyInstance) {
   // ── Google sign-in (OpenID Connect ID-token flow) ───────────────────
   // Google has already authenticated the user, so these issue a session token
   // directly — no emailed OTP step.
-  app.post("/auth/google/login", async (req, reply) => {
+  app.post("/auth/google/login", authLimit, async (req, reply) => {
     const { credential } = googleLoginSchema.parse(req.body);
     let identity;
     try {
@@ -449,7 +455,7 @@ export async function authRoutes(app: FastifyInstance) {
     return reply.send({ token, permissions: membership.permissions });
   });
 
-  app.post("/auth/google/signup", async (req, reply) => {
+  app.post("/auth/google/signup", authLimit, async (req, reply) => {
     const { credential, hotelName } = googleSignupSchema.parse(req.body);
 
     const [settings] = await sqlUnscoped`

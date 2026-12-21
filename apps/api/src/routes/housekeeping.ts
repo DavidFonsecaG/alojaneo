@@ -2,6 +2,7 @@ import type { FastifyInstance } from "fastify";
 import { z } from "zod";
 import { withTenant } from "../db.js";
 import { requireAuth } from "../middleware/requireAuth.js";
+import { requirePermission } from "../middleware/requirePermission.js";
 
 const housekeepingStatusEnum = z.enum([
   "clean",
@@ -37,6 +38,13 @@ const updateTaskSchema = z
 
 export async function housekeepingRoutes(app: FastifyInstance) {
   app.addHook("preHandler", requireAuth);
+  // Reads need housekeeping:view, writes need housekeeping:manage (admins bypass).
+  app.addHook("preHandler", (req, reply) =>
+    requirePermission("housekeeping", req.method === "GET" ? "view" : "manage")(
+      req,
+      reply,
+    ),
+  );
 
   // GET /housekeeping — dashboard view of all rooms with housekeeping status
   app.get("/housekeeping", async (req) => {

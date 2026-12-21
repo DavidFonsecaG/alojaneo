@@ -9,6 +9,7 @@ import {
   photoKey,
   publicUrl,
   r2Configured,
+  sniffImageType,
   uploadObject,
 } from "../storage/r2.js";
 
@@ -109,16 +110,26 @@ export async function roomTypeRoutes(app: FastifyInstance) {
       });
       if (!exists) return reply.code(404).send({ error: "Room type not found" });
 
+      // Validate the image by magic bytes (block SVG/HTML XSS payloads), whether
+      // it goes to R2 or is stored inline. Use the sniffed type, not the client's.
+      const parsed = parseDataUrl(body.dataUrl);
+      if (!parsed) return reply.code(400).send({ error: "Invalid image data." });
+      const imageType = sniffImageType(parsed.bytes);
+      if (!imageType) {
+        return reply.code(400).send({
+          error: "Unsupported image type. Use JPEG, PNG, WebP, or GIF.",
+        });
+      }
+      const ext = imageType.split("/")[1];
+
       // Offload to R2 when configured; otherwise keep the inline base64 (legacy).
-      let dataUrl: string | null = body.dataUrl;
+      let dataUrl: string | null = null;
       let url: string | null = null;
       let storageKey: string | null = null;
       if (r2Configured()) {
-        const parsed = parseDataUrl(body.dataUrl);
-        if (!parsed) return reply.code(400).send({ error: "Invalid image data." });
-        storageKey = photoKey(req.hotelId, id, parsed.ext);
+        storageKey = photoKey(req.hotelId, id, ext);
         try {
-          await uploadObject(storageKey, parsed.bytes, parsed.contentType);
+          await uploadObject(storageKey, parsed.bytes, imageType);
         } catch (err) {
           // eslint-disable-next-line no-console
           console.error("[r2] photo upload failed:", (err as Error).message);
@@ -127,7 +138,9 @@ export async function roomTypeRoutes(app: FastifyInstance) {
             .send({ error: "Couldn't store the image. Please try again." });
         }
         url = publicUrl(storageKey);
-        dataUrl = null;
+      } else {
+        // Inline base64 fallback — re-encode with the verified type.
+        dataUrl = `data:${imageType};base64,${parsed.bytes.toString("base64")}`;
       }
 
       const [photo] = await withTenant(req.hotelId, (tx) =>

@@ -15,6 +15,14 @@ const createPaymentSchema = z.object({
 
 export async function paymentRoutes(app: FastifyInstance) {
   app.addHook("preHandler", requireAuth);
+  // Reads need payments:view, writes (record/mark status/refund) need
+  // payments:manage (admins bypass).
+  app.addHook("preHandler", (req, reply) =>
+    requirePermission("payments", req.method === "GET" ? "view" : "manage")(
+      req,
+      reply,
+    ),
+  );
 
   app.post("/payments", async (req, reply) => {
     const body = createPaymentSchema.parse(req.body);

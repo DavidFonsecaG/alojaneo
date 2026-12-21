@@ -2,6 +2,7 @@ import type { FastifyInstance } from "fastify";
 import { z } from "zod";
 import { withTenant } from "../db.js";
 import { requireAuth } from "../middleware/requireAuth.js";
+import { requirePermission } from "../middleware/requirePermission.js";
 
 const RATE_PLAN_COLUMNS = `id, room_type_id, name, base_rate_cents, currency,
   cancellation_policy, min_stay, max_stay, bookable_online,
@@ -27,6 +28,13 @@ const rateOverrideSchema = z.object({
 
 export async function ratePlanRoutes(app: FastifyInstance) {
   app.addHook("preHandler", requireAuth);
+  // Reads need rate_plans:view, writes need rate_plans:manage (admins bypass).
+  app.addHook("preHandler", (req, reply) =>
+    requirePermission("rate_plans", req.method === "GET" ? "view" : "manage")(
+      req,
+      reply,
+    ),
+  );
 
   app.post("/rate-plans", async (req, reply) => {
     const body = createRatePlanSchema.parse(req.body);

@@ -2,6 +2,7 @@ import type { FastifyInstance } from "fastify";
 import { z } from "zod";
 import { withTenant } from "../db.js";
 import { requireAuth } from "../middleware/requireAuth.js";
+import { requirePermission } from "../middleware/requirePermission.js";
 
 const createGuestSchema = z.object({
   firstName: z.string().min(1),
@@ -23,6 +24,13 @@ const updateGuestSchema = z.object({
 
 export async function guestRoutes(app: FastifyInstance) {
   app.addHook("preHandler", requireAuth);
+  // Reads need guests:view, writes need guests:manage (admins bypass).
+  app.addHook("preHandler", (req, reply) =>
+    requirePermission("guests", req.method === "GET" ? "view" : "manage")(
+      req,
+      reply,
+    ),
+  );
 
   app.post("/guests", async (req, reply) => {
     const body = createGuestSchema.parse(req.body);

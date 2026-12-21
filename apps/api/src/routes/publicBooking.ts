@@ -203,7 +203,7 @@ export async function publicBookingRoutes(app: FastifyInstance) {
   });
 
   // POST /public/:hotelSlug/bookings
-  app.post("/public/:hotelSlug/bookings", async (req, reply) => {
+  app.post("/public/:hotelSlug/bookings", { config: { rateLimit: { max: 30, timeWindow: "1 minute" } } }, async (req, reply) => {
     const { hotelSlug } = req.params as { hotelSlug: string };
     const body = bookingBodySchema.parse(req.body);
 

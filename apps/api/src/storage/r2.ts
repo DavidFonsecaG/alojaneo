@@ -68,6 +68,32 @@ export function parseDataUrl(
   return { bytes, contentType, ext };
 }
 
+// Verify real image type from magic bytes (not the client-declared MIME), so an
+// `image/svg+xml` or HTML `data:` payload can't be stored and served from the
+// public CDN as a stored-XSS vector. Returns the canonical type or null.
+export function sniffImageType(
+  b: Buffer,
+): "image/jpeg" | "image/png" | "image/webp" | "image/gif" | null {
+  if (b.length < 12) return null;
+  if (b[0] === 0xff && b[1] === 0xd8 && b[2] === 0xff) return "image/jpeg";
+  if (b[0] === 0x89 && b[1] === 0x50 && b[2] === 0x4e && b[3] === 0x47)
+    return "image/png";
+  if (b[0] === 0x47 && b[1] === 0x49 && b[2] === 0x46 && b[3] === 0x38)
+    return "image/gif";
+  if (
+    b[0] === 0x52 &&
+    b[1] === 0x49 &&
+    b[2] === 0x46 &&
+    b[3] === 0x46 &&
+    b[8] === 0x57 &&
+    b[9] === 0x45 &&
+    b[10] === 0x42 &&
+    b[11] === 0x50
+  )
+    return "image/webp";
+  return null;
+}
+
 // A stable, unguessable object key under the hotel + room type.
 export function photoKey(
   hotelId: string,

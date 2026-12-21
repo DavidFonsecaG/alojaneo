@@ -2,6 +2,7 @@ import type { FastifyInstance } from "fastify";
 import { z } from "zod";
 import { withTenant } from "../db.js";
 import { requireAuth } from "../middleware/requireAuth.js";
+import { requirePermission } from "../middleware/requirePermission.js";
 
 const createReservationSchema = z.object({
   guestId: z.string().uuid(),
@@ -61,6 +62,19 @@ const createNoteSchema = z.object({
 
 export async function reservationRoutes(app: FastifyInstance) {
   app.addHook("preHandler", requireAuth);
+  // Map HTTP method → reservations permission action (admins bypass):
+  // GET=view, POST=create, PATCH/PUT=update, DELETE=cancel.
+  app.addHook("preHandler", (req, reply) => {
+    const action =
+      req.method === "GET"
+        ? "view"
+        : req.method === "POST"
+          ? "create"
+          : req.method === "DELETE"
+            ? "cancel"
+            : "update";
+    return requirePermission("reservations", action)(req, reply);
+  });
 
   // POST /reservations — create a reservation with room assignments
   app.post("/reservations", async (req, reply) => {
