@@ -16,6 +16,7 @@ import {
 } from "../lib/loginCode.js";
 import { getMailer } from "../mail/index.js";
 import { verifyGoogleCredential } from "../lib/googleAuth.js";
+import { recordAudit } from "../lib/audit.js";
 
 const signupSchema = z.object({
   hotelName: z.string().min(1),
@@ -231,6 +232,16 @@ export async function authRoutes(app: FastifyInstance) {
       }
       throw err;
     }
+
+    await recordAudit({
+      action: "hotel.signup",
+      actorType: "system",
+      actorEmail: ticket.email,
+      targetType: "hotel",
+      targetId: result.hotel.id,
+      targetLabel: result.hotel.name,
+      metadata: { via: "password" },
+    });
 
     const token = signToken({
       userId: result.user.id,
@@ -487,6 +498,16 @@ export async function authRoutes(app: FastifyInstance) {
       }
       throw err;
     }
+
+    await recordAudit({
+      action: "hotel.signup",
+      actorType: "system",
+      actorEmail: identity.email,
+      targetType: "hotel",
+      targetId: result.hotel.id,
+      targetLabel: result.hotel.name,
+      metadata: { via: "google" },
+    });
 
     const token = signToken({
       userId: result.user.id,

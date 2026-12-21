@@ -339,3 +339,20 @@ export const platformSettings = pgTable("platform_settings", {
     .notNull()
     .defaultNow(),
 });
+
+// Platform activity/audit log (migration 0016). Global, no RLS. Display fields
+// are denormalized snapshots; old rows are pruned opportunistically (~90 days).
+export const auditEvents = pgTable("audit_events", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  actorType: text("actor_type").notNull().default("system"),
+  actorId: uuid("actor_id"),
+  actorEmail: text("actor_email"),
+  action: text("action").notNull(),
+  targetType: text("target_type"),
+  targetId: uuid("target_id"),
+  targetLabel: text("target_label"),
+  metadata: jsonb("metadata"),
+  createdAt: timestamp("created_at", { withTimezone: true })
+    .notNull()
+    .defaultNow(),
+});

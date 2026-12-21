@@ -52,3 +52,16 @@ export interface PlatformSettings {
   announcement: string | null;
   updated_at: string | null;
 }
+
+// GET /platform/audit
+export interface AuditEvent {
+  id: string;
+  actor_type: string;
+  actor_email: string | null;
+  action: string;
+  target_type: string | null;
+  target_id: string | null;
+  target_label: string | null;
+  metadata: Record<string, unknown> | null;
+  created_at: string;
+}

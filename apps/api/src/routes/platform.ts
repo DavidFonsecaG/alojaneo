@@ -12,6 +12,7 @@ import {
   issueResetCode,
 } from "../lib/loginCode.js";
 import { requirePlatformOwner } from "../middleware/requirePlatformOwner.js";
+import { recordAudit } from "../lib/audit.js";
 import { defaultAdminPermissions } from "./auth.js";
 
 const loginSchema = z.object({
@@ -172,6 +173,14 @@ export async function platformRoutes(app: FastifyInstance) {
           `;
           return hotel;
         });
+        await recordAudit({
+          action: "hotel.created",
+          actorType: "platform_owner",
+          actorId: req.platformUserId,
+          targetType: "hotel",
+          targetId: hotel.id,
+          targetLabel: hotel.name,
+        });
         return reply.code(201).send(hotel);
       } catch (err) {
         // slug or email already taken
@@ -190,9 +199,17 @@ export async function platformRoutes(app: FastifyInstance) {
     { preHandler: requirePlatformOwner },
     async (req, reply) => {
       const [deleted] = await sqlUnscoped`
-        delete from hotels where id = ${req.params.id} returning id
+        delete from hotels where id = ${req.params.id} returning id, name
       `;
       if (!deleted) return reply.code(404).send({ error: "Hotel not found" });
+      await recordAudit({
+        action: "hotel.deleted",
+        actorType: "platform_owner",
+        actorId: req.platformUserId,
+        targetType: "hotel",
+        targetId: deleted.id,
+        targetLabel: deleted.name,
+      });
       return reply.code(204).send();
     },
   );
@@ -222,6 +239,20 @@ export async function platformRoutes(app: FastifyInstance) {
                     deposit_percentage, status, booking_seq, created_at
         `;
         if (!hotel) return reply.code(404).send({ error: "Hotel not found" });
+        const action =
+          body.status === "suspended"
+            ? "hotel.suspended"
+            : body.status === "active"
+              ? "hotel.reactivated"
+              : "hotel.updated";
+        await recordAudit({
+          action,
+          actorType: "platform_owner",
+          actorId: req.platformUserId,
+          targetType: "hotel",
+          targetId: hotel.id,
+          targetLabel: hotel.name,
+        });
         return hotel;
       } catch (err) {
         if ((err as { code?: string })?.code === "23505") {
@@ -265,6 +296,15 @@ export async function platformRoutes(app: FastifyInstance) {
             created_at: hu.created_at,
           };
         });
+        await recordAudit({
+          action: "user.added",
+          actorType: "platform_owner",
+          actorId: req.platformUserId,
+          targetType: "user",
+          targetId: req.params.id,
+          targetLabel: body.email,
+          metadata: { role: body.role },
+        });
         return reply.code(201).send(member);
       } catch (err) {
         if ((err as { code?: string })?.code === "23505") {
@@ -296,6 +336,14 @@ export async function platformRoutes(app: FastifyInstance) {
         return reply.code(404).send({ error: "User not found in this hotel" });
       }
       await issueResetCode(member.id as string, member.email as string);
+      await recordAudit({
+        action: "user.reset_password",
+        actorType: "platform_owner",
+        actorId: req.platformUserId,
+        targetType: "user",
+        targetId: member.id as string,
+        targetLabel: member.email as string,
+      });
       return reply.send({ ok: true, email: member.email });
     },
   );
@@ -339,6 +387,38 @@ export async function platformRoutes(app: FastifyInstance) {
         returning signups_open, default_currency, announcement, updated_at
       `;
       return s;
+    },
+  );
+
+  // ── Activity / audit log ────────────────────────────────────────────
+  app.get<{ Querystring: { limit?: string; before?: string } }>(
+    "/platform/audit",
+    { preHandler: requirePlatformOwner },
+    async (req) => {
+      const limit = Math.min(Math.max(Number(req.query.limit) || 50, 1), 100);
+      const before = req.query.before;
+      try {
+        const rows = before
+          ? await sqlUnscoped`
+              select id, actor_type, actor_email, action, target_type,
+                     target_id, target_label, metadata, created_at
+              from audit_events
+              where created_at < ${before}
+              order by created_at desc
+              limit ${limit}
+            `
+          : await sqlUnscoped`
+              select id, actor_type, actor_email, action, target_type,
+                     target_id, target_label, metadata, created_at
+              from audit_events
+              order by created_at desc
+              limit ${limit}
+            `;
+        return rows;
+      } catch {
+        // Table not yet migrated → empty log rather than a 500.
+        return [];
+      }
     },
   );
 }

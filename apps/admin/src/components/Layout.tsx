@@ -29,6 +29,9 @@ export function Layout() {
             <NavLink to="/" end className={navClass}>
               Hotels
             </NavLink>
+            <NavLink to="/activity" className={navClass}>
+              Activity
+            </NavLink>
             <NavLink to="/settings" className={navClass}>
               Settings
             </NavLink>

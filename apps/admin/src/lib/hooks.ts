@@ -1,6 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api } from "./api";
 import type {
+  AuditEvent,
   HotelMember,
   HotelStatus,
   PlatformHotel,
@@ -112,5 +113,12 @@ export function useUpdatePlatformSettings() {
       api.patch<PlatformSettings>("/platform/settings", input),
     onSuccess: () =>
       qc.invalidateQueries({ queryKey: ["platform-settings"] }),
+  });
+}
+
+export function useAuditEvents() {
+  return useQuery({
+    queryKey: ["audit"],
+    queryFn: () => api.get<AuditEvent[]>("/platform/audit?limit=100"),
   });
 }

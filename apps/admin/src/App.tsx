@@ -4,6 +4,7 @@ import { Layout } from "./components/Layout";
 import { LoginPage } from "./pages/LoginPage";
 import { HotelsPage } from "./pages/HotelsPage";
 import { HotelDetailPage } from "./pages/HotelDetailPage";
+import { ActivityPage } from "./pages/ActivityPage";
 import { SettingsPage } from "./pages/SettingsPage";
 
 export function App() {
@@ -23,6 +24,7 @@ export function App() {
       <Route element={<Layout />}>
         <Route index element={<HotelsPage />} />
         <Route path="/hotels/:id" element={<HotelDetailPage />} />
+        <Route path="/activity" element={<ActivityPage />} />
         <Route path="/settings" element={<SettingsPage />} />
       </Route>
       <Route path="*" element={<Navigate to="/" replace />} />

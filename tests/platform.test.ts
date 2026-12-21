@@ -327,4 +327,20 @@ describe("platform owner console", () => {
     });
     expect(JSON.parse(clear.body).announcement).toBeNull();
   });
+
+  it("records platform activity in the audit log", async () => {
+    // Earlier tests created, edited and suspended hotels — those events are
+    // written (and awaited) before their responses, so they're queryable here.
+    const res = await app.inject({
+      method: "GET",
+      url: "/platform/audit?limit=100",
+      headers: plat(),
+    });
+    expect(res.statusCode).toBe(200);
+    const events = JSON.parse(res.body) as { action: string }[];
+    expect(Array.isArray(events)).toBe(true);
+    const actions = events.map((e) => e.action);
+    expect(actions).toContain("hotel.created");
+    expect(actions).toContain("hotel.suspended");
+  });
 });
