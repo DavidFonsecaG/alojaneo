@@ -1,6 +1,6 @@
-import { createContext, useContext, useState } from "react";
+import { createContext, useContext, useEffect, useState } from "react";
 import { createPortal } from "react-dom";
-import { Link, NavLink, Outlet } from "react-router-dom";
+import { Link, NavLink, Outlet, useLocation } from "react-router-dom";
 import {
   LayoutDashboard,
   CalendarDays,
@@ -12,6 +12,8 @@ import {
   ClipboardList,
   PanelLeftClose,
   PanelLeftOpen,
+  Menu,
+  X,
 } from "lucide-react";
 import { useAuth } from "../lib/auth";
 import { cn } from "../lib/utils";
@@ -42,9 +44,28 @@ const NAV: NavItem[] = [
 // notifications bell instead of being repeated as a large heading in the body.
 const PageBarContext = createContext<HTMLElement | null>(null);
 
+// Tracks a CSS media query in JS — only for the few places where layout
+// *structure* (not just styling) depends on the breakpoint, e.g. whether the
+// sidebar is a persistent rail or a drawer.
+function useMediaQuery(query: string): boolean {
+  const [matches, setMatches] = useState(
+    () => typeof window !== "undefined" && window.matchMedia(query).matches,
+  );
+  useEffect(() => {
+    const mql = window.matchMedia(query);
+    const on = () => setMatches(mql.matches);
+    on();
+    mql.addEventListener("change", on);
+    return () => mql.removeEventListener("change", on);
+  }, [query]);
+  return matches;
+}
+
 export function Layout() {
   const { user } = useAuth();
+  const location = useLocation();
   const [barSlot, setBarSlot] = useState<HTMLDivElement | null>(null);
+  const isDesktop = useMediaQuery("(min-width: 1024px)");
 
   const [collapsed, setCollapsed] = useState(
     () => localStorage.getItem("alojaneo.sidebar") === "collapsed",
@@ -56,17 +77,62 @@ export function Layout() {
       return next;
     });
 
+  // Off-canvas drawer on phones/tablets.
+  const [mobileOpen, setMobileOpen] = useState(false);
+  // Close it on navigation and when the viewport grows to desktop.
+  useEffect(() => setMobileOpen(false), [location.pathname]);
+  useEffect(() => {
+    if (isDesktop) setMobileOpen(false);
+  }, [isDesktop]);
+  // Escape to close + lock the page behind the open drawer.
+  useEffect(() => {
+    if (!mobileOpen) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setMobileOpen(false);
+    };
+    document.addEventListener("keydown", onKey);
+    const prev = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    return () => {
+      document.removeEventListener("keydown", onKey);
+      document.body.style.overflow = prev;
+    };
+  }, [mobileOpen]);
+
+  // The icon-only collapse is a desktop affordance; the mobile drawer always
+  // shows full-width labels.
+  const compact = isDesktop && collapsed;
+  const navFiltered = NAV.filter(
+    (item) => !item.adminOnly || user?.role === "admin",
+  );
+
   return (
-    // Everything floats as cards on a single soft-gray canvas.
-    <div className="flex h-screen bg-[#f4f4f4]">
+    // Everything floats as cards on a single soft-gray canvas. 100dvh (not vh)
+    // so the shell tracks the mobile URL bar instead of overflowing under it.
+    <div className="flex h-[100dvh] bg-[#f4f4f4]">
+      {/* Backdrop for the mobile drawer. */}
+      {mobileOpen && (
+        <div
+          className="fixed inset-0 z-40 bg-primary/40 lg:hidden"
+          onClick={() => setMobileOpen(false)}
+          aria-hidden
+        />
+      )}
+
       <aside
         className={cn(
-          "flex shrink-0 flex-col overflow-hidden transition-[width] duration-200 ease-in-out",
-          collapsed ? "w-16" : "w-60",
+          "flex shrink-0 flex-col overflow-hidden bg-[#f4f4f4] pt-[env(safe-area-inset-top)]",
+          // Mobile: fixed off-canvas drawer that slides in.
+          "fixed inset-y-0 left-0 z-50 w-[17rem] max-w-[84vw] shadow-2xl transition-transform duration-300 ease-in-out",
+          mobileOpen ? "translate-x-0" : "-translate-x-full",
+          // Desktop (lg+): static rail, width toggles, no drawer shadow.
+          "lg:static lg:z-auto lg:max-w-none lg:translate-x-0 lg:shadow-none lg:transition-[width] lg:duration-200 lg:ease-in-out",
+          compact ? "lg:w-16" : "lg:w-60",
         )}
       >
-        {/* Brand — the logo stays pinned left; the wordmark fades out. */}
-        <div className="flex h-16 items-center px-3">
+        {/* Brand — logo pinned left; wordmark fades out only when collapsed on
+            desktop. A close button appears in the mobile drawer. */}
+        <div className="flex h-16 items-center justify-between px-3">
           <Link
             to="/"
             aria-label="Alojaneo"
@@ -80,24 +146,30 @@ export function Layout() {
             <span
               className={cn(
                 "whitespace-nowrap font-brand text-xl font-extrabold tracking-[-0.02em] text-[#15233F] transition-opacity duration-200",
-                collapsed && "opacity-0",
+                compact && "lg:opacity-0",
               )}
             >
               Alojaneo
             </span>
           </Link>
+          <button
+            onClick={() => setMobileOpen(false)}
+            aria-label="Close menu"
+            className="-mr-1 flex size-9 items-center justify-center rounded-lg text-muted-foreground hover:bg-accent hover:text-foreground lg:hidden"
+          >
+            <X className="h-5 w-5" />
+          </button>
         </div>
 
-        {/* Collapse/expand toggle — pinned at the top so it's always visible,
-            left-aligned on the same column as the nav icons. */}
-        <div className="px-3 pb-1">
+        {/* Collapse/expand toggle — desktop only. */}
+        <div className="hidden px-3 pb-1 lg:block">
           <button
             onClick={toggleSidebar}
-            aria-label={collapsed ? "Expand sidebar" : "Collapse sidebar"}
-            title={collapsed ? "Expand sidebar" : "Collapse sidebar"}
+            aria-label={compact ? "Expand sidebar" : "Collapse sidebar"}
+            title={compact ? "Expand sidebar" : "Collapse sidebar"}
             className="flex h-9 w-full items-center gap-3 overflow-hidden whitespace-nowrap rounded-lg px-3 text-sm font-medium text-muted-foreground transition-colors hover:bg-accent hover:text-primary"
           >
-            {collapsed ? (
+            {compact ? (
               <PanelLeftOpen className="h-4 w-4 shrink-0" />
             ) : (
               <PanelLeftClose className="h-4 w-4 shrink-0" />
@@ -105,7 +177,7 @@ export function Layout() {
             <span
               className={cn(
                 "transition-opacity duration-200",
-                collapsed && "opacity-0",
+                compact && "lg:opacity-0",
               )}
             >
               Collapse
@@ -113,20 +185,16 @@ export function Layout() {
           </button>
         </div>
 
-        <nav className="flex-1 space-y-1.5 overflow-y-auto p-3 pt-2">
-          {NAV.filter(
-            (item) => !item.adminOnly || user?.role === "admin",
-          ).map((item) => {
+        <nav className="flex-1 space-y-1.5 overflow-y-auto overscroll-contain p-3 pt-2">
+          {navFiltered.map((item) => {
             const Icon = item.icon;
-            // Icon stays pinned left (fixed px-3) in both states; only the
-            // label fades + the sidebar width animates, so nothing jumps.
             const base =
               "flex h-11 items-center gap-3 overflow-hidden whitespace-nowrap rounded-xl px-3 text-sm font-medium transition-colors";
             const label = (
               <span
                 className={cn(
                   "transition-opacity duration-200",
-                  collapsed && "opacity-0",
+                  compact && "lg:opacity-0",
                 )}
               >
                 {item.label}
@@ -136,8 +204,11 @@ export function Layout() {
               return (
                 <div
                   key={item.to}
-                  className={cn(base, "cursor-not-allowed text-muted-foreground/50")}
-                  title={collapsed ? `${item.label} (coming soon)` : "Coming soon"}
+                  className={cn(
+                    base,
+                    "cursor-not-allowed text-muted-foreground/50",
+                  )}
+                  title={compact ? `${item.label} (coming soon)` : "Coming soon"}
                 >
                   <Icon className="h-4 w-4 shrink-0" />
                   {label}
@@ -148,7 +219,7 @@ export function Layout() {
               <NavLink
                 key={item.to}
                 to={item.to}
-                title={collapsed ? item.label : undefined}
+                title={compact ? item.label : undefined}
                 className={({ isActive }) =>
                   cn(
                     base,
@@ -165,23 +236,30 @@ export function Layout() {
           })}
         </nav>
 
-        <div className="p-3">
-          <AccountMenu collapsed={collapsed} />
+        <div className="p-3 pb-[max(0.75rem,env(safe-area-inset-bottom))]">
+          <AccountMenu collapsed={compact} />
         </div>
       </aside>
 
       <main className="flex min-w-0 flex-1 flex-col overflow-hidden">
-        {/* Top bar — doubles as the page header: the current page's title +
-            actions are portalled into the left slot; the bell stays top-right. */}
-        <header className="flex min-h-[4.75rem] shrink-0 items-center gap-3 py-3 pl-5 pr-3">
+        {/* Top bar — a hamburger on mobile, the portalled page title, and the
+            notifications bell. Padded past the notch on phones. */}
+        <header className="flex min-h-[4.25rem] shrink-0 items-center gap-2.5 py-3 pl-3 pr-3 pt-[max(0.75rem,env(safe-area-inset-top))] sm:gap-3 lg:min-h-[4.75rem] lg:pl-5">
+          <button
+            onClick={() => setMobileOpen(true)}
+            aria-label="Open menu"
+            className="flex size-10 shrink-0 items-center justify-center rounded-xl bg-card text-primary shadow-card transition-transform active:scale-95 lg:hidden"
+          >
+            <Menu className="h-5 w-5" />
+          </button>
           <div
             ref={setBarSlot}
-            className="flex min-w-0 flex-1 items-center justify-between gap-4"
+            className="flex min-w-0 flex-1 items-center justify-between gap-3 sm:gap-4"
           />
           <NotificationsBell />
         </header>
         <PageBarContext.Provider value={barSlot}>
-          <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto pr-3 pb-3">
+          <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto overscroll-contain px-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] lg:pl-0 lg:pr-3">
             <AnnouncementBanner />
             <Outlet />
           </div>
@@ -192,9 +270,8 @@ export function Layout() {
 }
 
 // Each page declares its header here; it renders into the top bar (see
-// PageBarContext) rather than as a heading in the page body — same full-size
-// title + subtitle as before, now sharing the row with the notifications bell.
-// Returns null until the bar slot exists (first paint).
+// PageBarContext) rather than as a heading in the page body. The title scales
+// down on small screens so it shares the row with the menu + bell cleanly.
 export function PageHeader({
   title,
   description,
@@ -209,11 +286,11 @@ export function PageHeader({
   return createPortal(
     <>
       <div className="min-w-0">
-        <h1 className="truncate text-3xl font-semibold tracking-tight">
+        <h1 className="truncate text-xl font-semibold tracking-tight sm:text-2xl lg:text-3xl">
           {title}
         </h1>
         {description && (
-          <p className="mt-1 truncate text-sm text-muted-foreground">
+          <p className="mt-1 hidden truncate text-sm text-muted-foreground sm:block">
             {description}
           </p>
         )}

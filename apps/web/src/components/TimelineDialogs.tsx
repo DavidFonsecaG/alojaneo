@@ -362,7 +362,7 @@ export function QuickCreateDialog({
                       ))}
                     </Select>
                   ) : (
-                    <div className="grid grid-cols-2 gap-3">
+                    <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                       <Field label="First name" htmlFor="qc-first">
                         <Input
                           id="qc-first"
@@ -1433,7 +1433,7 @@ function AddRoomForm({
           />
         </Field>
       </div>
-      <div className="grid grid-cols-3 gap-2">
+      <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
         <Field label="Room" htmlFor="ar-room">
           <Select
             id="ar-room"

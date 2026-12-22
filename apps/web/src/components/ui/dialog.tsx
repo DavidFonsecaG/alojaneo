@@ -58,9 +58,11 @@ export function Dialog({
   if (!open) return null;
 
   return createPortal(
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
+    // Bottom-sheet on phones (anchored to the bottom edge, rises up), centered
+    // card from `sm` up.
+    <div className="fixed inset-0 z-50 flex items-end justify-center sm:items-center sm:p-4">
       <div
-        className="absolute inset-0 bg-primary/40"
+        className="absolute inset-0 animate-fade-in bg-primary/40"
         onClick={onClose}
         aria-hidden
       />
@@ -69,12 +71,18 @@ export function Dialog({
         aria-modal="true"
         aria-label={title}
         className={cn(
-          // Borderless card with corners matching the app's cards (rounded-3xl),
-          // lifted off the backdrop by the shadow alone.
-          "relative z-10 flex max-h-[85vh] w-full max-w-lg flex-col overflow-hidden rounded-3xl bg-card shadow-xl",
+          // Mobile: full-width sheet, rounded top only, rises from the bottom.
+          // Desktop: borderless centered card lifted by its shadow.
+          "relative z-10 flex max-h-[90dvh] w-full flex-col overflow-hidden rounded-t-3xl bg-card shadow-xl animate-sheet-up",
+          "sm:max-h-[85vh] sm:max-w-lg sm:rounded-3xl sm:animate-fade-in",
           className,
         )}
       >
+        {/* Grab-handle affordance — mobile sheet only. */}
+        <div className="flex justify-center pt-2.5 sm:hidden" aria-hidden>
+          <div className="h-1 w-9 rounded-full bg-border" />
+        </div>
+
         {/* Header — fixed */}
         <div
           className={cn(
@@ -119,14 +127,15 @@ export function Dialog({
         {/* Body — scrolls; the track is flush to the card edge, padding is
             on the inner wrapper so it never sits in a gutter. */}
         {children ? (
-          <div className="min-h-0 flex-1 overflow-y-auto">
+          <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain">
             <div className="px-5 py-4">{children}</div>
           </div>
         ) : null}
 
-        {/* Footer — fixed action row below the scrolling body */}
+        {/* Footer — fixed action row below the scrolling body; clears the home
+            indicator on phones. */}
         {footer && (
-          <div className="flex shrink-0 justify-end gap-2 border-t border-border px-5 py-4">
+          <div className="flex shrink-0 justify-end gap-2 border-t border-border px-5 pt-4 pb-[max(1rem,env(safe-area-inset-bottom))] sm:pb-4">
             {footer}
           </div>
         )}

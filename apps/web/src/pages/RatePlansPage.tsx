@@ -107,15 +107,15 @@ export function RatePlansSetup() {
         <div className="flex min-h-0 flex-1 flex-col overflow-hidden rounded-3xl bg-card shadow-card">
           {/* Header bar — a separate container from the scrolling rows. */}
           <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border px-4 py-3">
-            <div className="flex items-center gap-3">
-              <div className="relative">
+            <div className="flex w-full items-center gap-3 sm:w-auto">
+              <div className="relative flex-1 sm:flex-none">
                 <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
                 <Input
                   value={query}
                   onChange={(e) => setQuery(e.target.value)}
                   placeholder="Search name or room type…"
                   aria-label="Search rate plans"
-                  className="h-9 w-72 pl-9 shadow-none"
+                  className="h-9 w-full pl-9 shadow-none sm:w-72"
                 />
               </div>
               <span className="hidden text-sm text-muted-foreground sm:inline">
@@ -162,7 +162,76 @@ export function RatePlansSetup() {
               </p>
             </div>
           ) : (
-            <Table containerClassName="min-h-0 flex-1">
+            <>
+              {/* Mobile: rate plans as stacked cards — the eight columns clip
+                  on a phone. */}
+              <ul className="min-h-0 flex-1 space-y-2.5 overflow-y-auto p-3 sm:hidden">
+                {filtered.map((rp) => (
+                  <li
+                    key={rp.id}
+                    className="flex flex-col gap-2 rounded-2xl border border-border p-4"
+                  >
+                    <div className="flex items-start gap-3">
+                      <div className="min-w-0 flex-1">
+                        <div className="truncate font-medium">{rp.name}</div>
+                        <div className="truncate text-sm text-muted-foreground">
+                          {typeName(rp.room_type_id)}
+                        </div>
+                      </div>
+                      <div className="shrink-0 text-right font-semibold tabular-nums">
+                        {formatMoney(rp.base_rate_cents, rp.currency)}
+                        <span className="block text-xs font-normal text-muted-foreground">
+                          per night
+                        </span>
+                      </div>
+                    </div>
+                    <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground">
+                      {rp.bookable_online ? (
+                        <Badge variant="success">Online</Badge>
+                      ) : (
+                        <Badge variant="neutral">Offline</Badge>
+                      )}
+                      <span className="capitalize">
+                        {rp.cancellation_policy?.replace(/_/g, " ") ?? "No cancel policy"}
+                      </span>
+                      {(rp.min_stay || rp.max_stay) && (
+                        <span>
+                          Stay {rp.min_stay ?? 1}–{rp.max_stay ?? "∞"}
+                        </span>
+                      )}
+                      <span className="whitespace-nowrap">
+                        {rp.valid_from || rp.valid_to
+                          ? `${formatDate(rp.valid_from)} – ${formatDate(rp.valid_to)}`
+                          : "Always valid"}
+                      </span>
+                    </div>
+                    <div className="flex justify-end gap-1 border-t border-border pt-2">
+                      <Button
+                        variant="ghost"
+                        size="icon"
+                        onClick={() => {
+                          setEditing(rp);
+                          setFormOpen(true);
+                        }}
+                        aria-label="Edit rate plan"
+                      >
+                        <Pencil className="h-4 w-4" />
+                      </Button>
+                      <Button
+                        variant="ghost"
+                        size="icon"
+                        onClick={() => setDeleting(rp)}
+                        aria-label="Delete rate plan"
+                      >
+                        <Trash2 className="h-4 w-4 text-destructive" />
+                      </Button>
+                    </div>
+                  </li>
+                ))}
+              </ul>
+
+              {/* Desktop: the full table. */}
+              <Table containerClassName="hidden min-h-0 flex-1 sm:block">
               <TableHeader className="sticky top-0 z-10 bg-card">
                 <TableRow>
                   <TableHead>Name</TableHead>
@@ -229,7 +298,8 @@ export function RatePlansSetup() {
                   </TableRow>
                 ))}
               </TableBody>
-            </Table>
+              </Table>
+            </>
           )}
         </div>
       )}
@@ -388,7 +458,7 @@ function RatePlanFormDialog({
           </Field>
         </div>
 
-        <div className="grid grid-cols-3 gap-3">
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
           <Field label="Cancellation" htmlFor="rp-cancel">
             <Input
               id="rp-cancel"

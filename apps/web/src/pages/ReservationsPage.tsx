@@ -98,15 +98,15 @@ export function ReservationsPage() {
         {/* Header bar — a separate container from the scrolling body (like the
             Calendar card) so the scrollbar lives only in the rows below. */}
         <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border px-4 py-3">
-          <div className="flex items-center gap-3">
-            <div className="relative">
+          <div className="flex w-full items-center gap-3 sm:w-auto">
+            <div className="relative flex-1 sm:flex-none">
               <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
               <Input
                 value={query}
                 onChange={(e) => setQuery(e.target.value)}
                 placeholder="Search guest or booking ref…"
                 aria-label="Search reservations"
-                className="h-9 w-72 pl-9 shadow-none"
+                className="h-9 w-full pl-9 shadow-none sm:w-72"
               />
             </div>
             {!isLoading && (
@@ -162,7 +162,56 @@ export function ReservationsPage() {
             </p>
           </div>
         ) : (
-          <Table containerClassName="min-h-0 flex-1">
+          <>
+            {/* Mobile: each booking as a tappable card — the table's columns
+                would clip on a phone, so they reflow into a stacked summary. */}
+            <ul className="min-h-0 flex-1 space-y-2.5 overflow-y-auto p-3 sm:hidden">
+              {rows.map((r) => (
+                <li key={r.id}>
+                  <button
+                    type="button"
+                    onClick={() => navigate(`/reservations/${r.id}`)}
+                    className="flex w-full flex-col gap-3 rounded-2xl border border-border bg-card p-4 text-left transition-colors active:bg-muted/60"
+                  >
+                    <div className="flex items-start gap-3">
+                      <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-primary/10 text-sm font-semibold text-primary">
+                        {initials(r.guest_first_name, r.guest_last_name)}
+                      </span>
+                      <div className="min-w-0 flex-1">
+                        <div className="truncate font-medium">
+                          {r.guest_first_name} {r.guest_last_name}
+                        </div>
+                        <div className="font-mono text-xs text-muted-foreground">
+                          {r.booking_ref}
+                        </div>
+                      </div>
+                      <StatusBadge status={r.status as ReservationSummaryStatus} />
+                    </div>
+                    <div className="flex items-center justify-between gap-3 border-t border-border pt-3 text-sm">
+                      <div className="min-w-0 text-muted-foreground">
+                        <span className="whitespace-nowrap">
+                          {formatDate(r.check_in)} → {formatDate(r.check_out)}
+                        </span>
+                        <span className="mt-0.5 block text-xs">
+                          {r.room_count} room{r.room_count === 1 ? "" : "s"}
+                          {r.check_in && r.check_out
+                            ? ` · ${nights(r.check_in, r.check_out)} night${
+                                nights(r.check_in, r.check_out) === 1 ? "" : "s"
+                              }`
+                            : ""}
+                        </span>
+                      </div>
+                      <div className="shrink-0 text-right font-semibold tabular-nums">
+                        {formatMoney(r.total_amount_cents)}
+                      </div>
+                    </div>
+                  </button>
+                </li>
+              ))}
+            </ul>
+
+            {/* Desktop: the full sortable table. */}
+            <Table containerClassName="hidden min-h-0 flex-1 sm:block">
             <TableHeader className="sticky top-0 z-10 bg-card">
               <TableRow>
                 <SortableHead label="Guest" sortKey="guest" sort={sort} onToggle={toggle} />
@@ -223,7 +272,8 @@ export function ReservationsPage() {
                 </TableRow>
               ))}
             </TableBody>
-          </Table>
+            </Table>
+          </>
         )}
       </div>
     </div>

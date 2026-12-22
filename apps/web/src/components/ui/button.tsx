@@ -21,7 +21,8 @@ export const buttonVariants = cva(
         default: "h-9 px-4 py-2",
         sm: "h-8 rounded-full px-3 text-xs",
         lg: "h-10 rounded-full px-6",
-        icon: "h-9 w-9",
+        // Touch-friendly (44px) on phones, compact (36px) from sm up.
+        icon: "h-11 w-11 sm:h-9 sm:w-9",
       },
     },
     defaultVariants: {

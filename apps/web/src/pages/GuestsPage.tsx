@@ -74,10 +74,10 @@ export function GuestsPage() {
         <div className="flex min-h-0 flex-1 flex-col overflow-hidden rounded-3xl bg-card shadow-card">
           {/* Header bar — a separate container from the scrolling rows. */}
           <div className="flex flex-wrap items-center gap-3 border-b border-border px-4 py-3">
-            <div className="relative">
+            <div className="relative w-full sm:w-auto">
               <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
               <Input
-                className="h-9 w-72 pl-9 shadow-none"
+                className="h-9 w-full pl-9 shadow-none sm:w-72"
                 placeholder="Search by name or email…"
                 aria-label="Search guests"
                 value={query}
@@ -113,7 +113,63 @@ export function GuestsPage() {
               </p>
             </div>
           ) : (
-            <Table containerClassName="min-h-0 flex-1">
+            <>
+              {/* Mobile: guests as stacked cards with full-width tap targets
+                  for edit/delete — the desktop columns would clip on a phone. */}
+              <ul className="min-h-0 flex-1 space-y-2.5 overflow-y-auto p-3 sm:hidden">
+                {filtered.map((g) => (
+                  <li
+                    key={g.id}
+                    className="flex items-center gap-3 rounded-2xl border border-border bg-card p-4"
+                  >
+                    <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-primary/10 text-sm font-semibold text-primary">
+                      {initials(g.first_name, g.last_name)}
+                    </span>
+                    <div className="min-w-0 flex-1">
+                      <div className="truncate font-medium">
+                        {g.first_name} {g.last_name}
+                      </div>
+                      {g.email && (
+                        <div className="truncate text-sm text-muted-foreground">
+                          {g.email}
+                        </div>
+                      )}
+                      <div className="mt-0.5 flex flex-wrap gap-x-3 text-xs text-muted-foreground">
+                        {g.phone && <span>{g.phone}</span>}
+                        {g.document_number && (
+                          <span className="capitalize">
+                            {`${g.document_type?.replace(/_/g, " ") ?? ""} ${g.document_number}`.trim()}
+                          </span>
+                        )}
+                      </div>
+                    </div>
+                    <div className="flex shrink-0 items-center gap-1">
+                      <Button
+                        variant="ghost"
+                        size="icon"
+                        onClick={() => {
+                          setEditing(g);
+                          setFormOpen(true);
+                        }}
+                        aria-label="Edit guest"
+                      >
+                        <Pencil className="h-4 w-4" />
+                      </Button>
+                      <Button
+                        variant="ghost"
+                        size="icon"
+                        onClick={() => setDeleting(g)}
+                        aria-label="Delete guest"
+                      >
+                        <Trash2 className="h-4 w-4 text-destructive" />
+                      </Button>
+                    </div>
+                  </li>
+                ))}
+              </ul>
+
+              {/* Desktop: the full table. */}
+              <Table containerClassName="hidden min-h-0 flex-1 sm:block">
               <TableHeader className="sticky top-0 z-10 bg-card">
                 <TableRow>
                   <TableHead>Name</TableHead>
@@ -173,7 +229,8 @@ export function GuestsPage() {
                   </TableRow>
                 ))}
               </TableBody>
-            </Table>
+              </Table>
+            </>
           )}
         </div>
       </div>

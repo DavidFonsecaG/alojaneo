@@ -273,7 +273,7 @@ export function NewReservationPage() {
                       </Select>
                     </Field>
                   ) : (
-                    <div className="grid grid-cols-2 gap-3">
+                    <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                       <Field label="First name" htmlFor="nr-first">
                         <Input
                           id="nr-first"
@@ -378,7 +378,7 @@ export function NewReservationPage() {
                             {room?.room_type_name}
                           </div>
                         </div>
-                        <div className="w-44">
+                        <div className="w-full sm:w-44">
                           <Field label="Rate plan" htmlFor={`plan-${line.key}`}>
                             <Select
                               id={`plan-${line.key}`}

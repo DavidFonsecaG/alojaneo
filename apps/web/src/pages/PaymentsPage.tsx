@@ -179,7 +179,7 @@ export function PaymentsPage() {
         description="Every payment recorded across your reservations."
       />
 
-      <div className="grid gap-3 sm:grid-cols-4">
+      <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
         <Stat label="Collected" value={formatMoney(collected, currency)} tone="text-emerald-600" />
         <Stat label="Refunded" value={formatMoney(refunded, currency)} tone="text-slate-600" />
         <Stat label="Net" value={formatMoney(net, currency)} />
@@ -189,14 +189,14 @@ export function PaymentsPage() {
       <div className="flex min-h-0 flex-1 flex-col overflow-hidden rounded-3xl bg-card shadow-card">
         {/* Header bar — a separate container from the scrolling rows. */}
         <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border px-4 py-3">
-          <div className="relative">
+          <div className="relative w-full sm:w-auto">
             <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
             <Input
               placeholder="Search guest or booking ref…"
               aria-label="Search payments"
               value={search}
               onChange={(e) => setSearch(e.target.value)}
-              className="h-9 w-72 pl-9 shadow-none"
+              className="h-9 w-full pl-9 shadow-none sm:w-72"
             />
           </div>
           <div className="flex flex-wrap items-center gap-2">
@@ -257,7 +257,107 @@ export function PaymentsPage() {
             </p>
           </div>
         ) : (
-          <Table containerClassName="min-h-0 flex-1">
+          <>
+            {/* Mobile: payments as stacked cards — the wide table would clip. */}
+            <ul className="min-h-0 flex-1 space-y-2.5 overflow-y-auto p-3 sm:hidden">
+              {sorted.map((p) => {
+                const canRefund =
+                  isAdmin &&
+                  p.kind !== "refund" &&
+                  p.status === "completed" &&
+                  (refundedByCharge.get(p.id) ?? 0) < p.amount_cents;
+                return (
+                  <li
+                    key={p.id}
+                    className="flex flex-col gap-3 rounded-2xl border border-border bg-card p-4"
+                  >
+                    <div className="flex items-start gap-3">
+                      <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-primary/10 text-sm font-semibold text-primary">
+                        {initials(p.guest_first_name, p.guest_last_name)}
+                      </span>
+                      <div className="min-w-0 flex-1">
+                        <div className="truncate font-medium">
+                          {p.guest_first_name} {p.guest_last_name}
+                        </div>
+                        <Link
+                          to={`/reservations/${p.reservation_id}`}
+                          className="font-mono text-xs text-ring hover:underline"
+                        >
+                          {p.booking_ref ?? "—"}
+                        </Link>
+                      </div>
+                      <div
+                        className={cn(
+                          "shrink-0 text-right font-semibold tabular-nums",
+                          p.amount_cents < 0 && "text-rose-600",
+                        )}
+                      >
+                        {formatMoney(p.amount_cents, p.currency)}
+                      </div>
+                    </div>
+                    <div className="flex items-center justify-between gap-3 border-t border-border pt-3">
+                      <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground">
+                        <span>{new Date(p.created_at).toLocaleDateString()}</span>
+                        <span>·</span>
+                        <span className="capitalize">{prettyMethod(p.method)}</span>
+                      </div>
+                      {p.kind === "refund" ? (
+                        <span className="inline-flex shrink-0 items-center gap-1.5 rounded-full bg-rose-50 px-2.5 py-0.5 text-xs font-medium text-rose-700 ring-1 ring-inset ring-rose-600/10">
+                          <RotateCcw className="h-3 w-3" />
+                          Refund
+                        </span>
+                      ) : (
+                        <StatusPill status={p.status} />
+                      )}
+                    </div>
+                    {canRefund &&
+                      (confirmingId === p.id ? (
+                        <div className="flex items-center justify-end gap-2 border-t border-border pt-3">
+                          <span className="mr-auto text-xs text-muted-foreground">
+                            Refund this payment?
+                          </span>
+                          <Button
+                            size="sm"
+                            variant="outline"
+                            disabled={refund.isPending}
+                            onClick={() =>
+                              refund.mutate(p.id, {
+                                onSettled: () => setConfirmingId(null),
+                              })
+                            }
+                          >
+                            {refund.isPending && <Spinner />}
+                            Confirm
+                          </Button>
+                          <Button
+                            size="sm"
+                            variant="ghost"
+                            disabled={refund.isPending}
+                            onClick={() => setConfirmingId(null)}
+                          >
+                            Cancel
+                          </Button>
+                        </div>
+                      ) : (
+                        <div className="border-t border-border pt-3">
+                          <Button
+                            size="sm"
+                            variant="outline"
+                            className="w-full"
+                            onClick={() => setConfirmingId(p.id)}
+                          >
+                            <RotateCcw className="h-4 w-4" />
+                            Refund
+                          </Button>
+                        </div>
+                      ))}
+                  </li>
+                );
+              })}
+            </ul>
+
+            {/* Desktop: the full sortable table. */}
+            <Table containerClassName="hidden min-h-0 flex-1 sm:block">
             <TableHeader className="sticky top-0 z-10 bg-card">
               <TableRow>
                 <SortableHead label="Date" sortKey="date" sort={sort} onToggle={toggle} />
@@ -361,7 +461,8 @@ export function PaymentsPage() {
                 </TableRow>
               ))}
             </TableBody>
-          </Table>
+            </Table>
+          </>
         )}
       </div>
     </div>

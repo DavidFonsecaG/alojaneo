@@ -85,7 +85,7 @@ export function DashboardPage() {
       <GettingStarted />
 
       {/* KPI strip — today at a glance */}
-      <div className="grid animate-fade-in gap-3 sm:grid-cols-2 lg:grid-cols-3 2xl:grid-cols-6">
+      <div className="grid animate-fade-in grid-cols-2 gap-3 sm:grid-cols-2 lg:grid-cols-3 2xl:grid-cols-6">
         <Kpi
           label="Occupancy"
           value={loading ? "–" : `${pct}%`}
@@ -299,26 +299,39 @@ function ArrivingTodayCard({
           No arrivals scheduled for today.
         </p>
       ) : (
-        <div className="mt-2 overflow-x-auto">
-          <table className="w-full text-sm">
-            <thead>
-              <tr className="text-left text-xs text-muted-foreground">
-                <th className="py-2 font-medium">Guest</th>
-                <th className="py-2 font-medium">Room</th>
-                <th className="py-2 font-medium">Type</th>
-                <th className="py-2 font-medium">Status</th>
-              </tr>
-            </thead>
-            <tbody>
-              {rows.map((r) => (
-                <ArrivalRow
-                  key={`${r.reservation_id}-${r.room_number}`}
-                  arrival={r}
-                />
-              ))}
-            </tbody>
-          </table>
-        </div>
+        <>
+          {/* Mobile: stacked rows so the four columns don't clip on a phone. */}
+          <ul className="mt-2 divide-y divide-border sm:hidden">
+            {rows.map((r) => (
+              <ArrivalCard
+                key={`${r.reservation_id}-${r.room_number}`}
+                arrival={r}
+              />
+            ))}
+          </ul>
+
+          {/* Desktop: compact table. */}
+          <div className="mt-2 hidden overflow-x-auto sm:block">
+            <table className="w-full text-sm">
+              <thead>
+                <tr className="text-left text-xs text-muted-foreground">
+                  <th className="py-2 font-medium">Guest</th>
+                  <th className="py-2 font-medium">Room</th>
+                  <th className="py-2 font-medium">Type</th>
+                  <th className="py-2 font-medium">Status</th>
+                </tr>
+              </thead>
+              <tbody>
+                {rows.map((r) => (
+                  <ArrivalRow
+                    key={`${r.reservation_id}-${r.room_number}`}
+                    arrival={r}
+                  />
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </>
       )}
     </Panel>
   );
@@ -362,6 +375,44 @@ function ArrivalRow({ arrival }: { arrival: DashboardArrival }) {
         </div>
       </td>
     </tr>
+  );
+}
+
+function ArrivalCard({ arrival }: { arrival: DashboardArrival }) {
+  const mutation = useUpdateRoomStatus(arrival.reservation_id);
+  const canCheckIn = arrival.status === "confirmed";
+
+  return (
+    <li className="flex items-center gap-3 py-3">
+      <div className="min-w-0 flex-1">
+        <div className="truncate font-medium">
+          {arrival.first_name} {arrival.last_name}
+        </div>
+        <div className="mt-0.5 truncate text-xs text-muted-foreground">
+          Room {arrival.room_number} · {arrival.room_type_name}
+        </div>
+        <div className="mt-1.5">
+          <StatusBadge status={arrival.status} />
+        </div>
+      </div>
+      {canCheckIn && (
+        <Button
+          size="sm"
+          variant="outline"
+          className="shrink-0"
+          disabled={mutation.isPending}
+          onClick={() =>
+            mutation.mutate({
+              roomId: arrival.reservation_room_id,
+              status: "checked_in",
+            })
+          }
+        >
+          {mutation.isPending && <Spinner />}
+          Check in
+        </Button>
+      )}
+    </li>
   );
 }
 

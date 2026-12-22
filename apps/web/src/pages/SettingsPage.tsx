@@ -81,14 +81,17 @@ export function SettingsPage() {
       {isAdmin ? (
         <>
           <div className="border-b border-border">
-            <nav className="-mb-px flex gap-1">
+            {/* Scrolls horizontally on small screens so all six tabs stay
+                reachable without wrapping or clipping. Scrollbar hidden for a
+                clean tab strip. */}
+            <nav className="-mb-px flex gap-1 overflow-x-auto [-ms-overflow-style:none] [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
               {TABS.map((t) => (
                 <button
                   key={t.id}
                   type="button"
                   onClick={() => selectTab(t.id)}
                   className={cn(
-                    "relative px-4 py-2.5 text-sm font-medium transition-colors",
+                    "relative shrink-0 whitespace-nowrap px-4 py-2.5 text-sm font-medium transition-colors",
                     tab === t.id
                       ? "text-foreground"
                       : "text-muted-foreground hover:text-foreground",

@@ -34,12 +34,46 @@
     border-color: hsl(var(--border));
   }
 
+  /* ── Mobile-native baseline ──────────────────────────────────────────
+     Removes the browser "this is a website" tells on phones. */
+  html {
+    -webkit-tap-highlight-color: transparent; /* no gray flash on tap */
+    -webkit-text-size-adjust: 100%; /* no font inflation in landscape */
+    overscroll-behavior: none; /* no pull-to-refresh / page rubber-band */
+  }
+
   body {
     background-color: hsl(var(--background));
     color: hsl(var(--foreground));
     font-family: "Inter Variable", ui-sans-serif, system-ui, -apple-system,
       "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
     -webkit-font-smoothing: antialiased;
+  }
+
+  /* Controls fire clicks immediately (no 300ms delay) and don't let a
+     long-press select their label. */
+  button,
+  a,
+  [role="button"],
+  label {
+    touch-action: manipulation;
+  }
+  button,
+  [role="button"] {
+    -webkit-user-select: none;
+    user-select: none;
+  }
+
+  /* On touch devices (coarse pointer) inputs must be ≥16px or iOS Safari zooms
+     the page on focus and never zooms back. `!important` because Tailwind's
+     `.text-sm`/`.text-base` utilities out-specify a bare element selector;
+     scoped to coarse pointers so desktop keeps its tighter 14px sizing. */
+  @media (pointer: coarse) {
+    input:not([type="checkbox"]):not([type="radio"]),
+    textarea,
+    select {
+      font-size: 16px !important;
+    }
   }
 
   /* Thin, rounded scrollbars in the brand accent (matches

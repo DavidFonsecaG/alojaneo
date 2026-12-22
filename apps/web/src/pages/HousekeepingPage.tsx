@@ -163,14 +163,14 @@ export function HousekeepingPage() {
 
       {/* Search + filter chips */}
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="relative">
+        <div className="relative w-full sm:w-auto">
           <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
           <Input
             value={query}
             onChange={(e) => setQuery(e.target.value)}
             placeholder="Search room or type…"
             aria-label="Search rooms"
-            className="w-72 pl-9"
+            className="w-full pl-9 sm:w-72"
           />
         </div>
         <div className="flex flex-wrap items-center gap-1.5">

@@ -221,14 +221,14 @@ export function RoomsPage() {
 
       {/* Search + status filters */}
       <div className="mt-2 flex flex-wrap items-center justify-between gap-3">
-        <div className="relative">
+        <div className="relative w-full sm:w-auto">
           <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
           <Input
             value={query}
             onChange={(e) => setQuery(e.target.value)}
             placeholder="Search by room number or guest…"
             aria-label="Search rooms"
-            className="w-72 pl-9"
+            className="w-full pl-9 sm:w-72"
           />
         </div>
         <div className="flex flex-wrap items-center gap-1.5">
@@ -534,8 +534,9 @@ export function RoomsSetup() {
           {/* Column header lives outside the scroll area (like the Calendar
               card) so the scrollbar sits below it, not beside it. The
               scrollbar gutter is reserved on the body and matched with the
-              header's right padding so the columns line up. */}
-          <div className="grid h-10 grid-cols-[5rem_minmax(8rem,1fr)_4rem_7rem_9rem_5.5rem] items-center gap-4 border-b border-border pl-4 pr-[22px] text-xs font-medium text-muted-foreground">
+              header's right padding so the columns line up. Hidden on mobile,
+              where rows reflow into cards. */}
+          <div className="hidden h-10 grid-cols-[5rem_minmax(8rem,1fr)_4rem_7rem_9rem_5.5rem] items-center gap-4 border-b border-border pl-4 pr-[22px] text-xs font-medium text-muted-foreground sm:grid">
             <div>Room</div>
             <div>Type</div>
             <div>Floor</div>
@@ -543,7 +544,59 @@ export function RoomsSetup() {
             <div>Housekeeping</div>
             <div className="text-right">Actions</div>
           </div>
-          <div className="min-h-0 flex-1 overflow-y-auto [scrollbar-gutter:stable]">
+
+          {/* Mobile: each room as a card. */}
+          <ul className="min-h-0 flex-1 space-y-2.5 overflow-y-auto p-3 sm:hidden">
+            {(rooms.data ?? []).map((room) => (
+              <li
+                key={room.id}
+                className="flex items-center gap-3 rounded-2xl border border-border p-3"
+              >
+                <div className="min-w-0 flex-1">
+                  <div className="font-semibold">
+                    Room {room.room_number}
+                    {room.floor != null && (
+                      <span className="ml-1.5 text-xs font-normal text-muted-foreground">
+                        · Floor {room.floor}
+                      </span>
+                    )}
+                  </div>
+                  <div className="truncate text-sm text-muted-foreground">
+                    {room.room_type_name}
+                  </div>
+                  <div className="mt-0.5 flex flex-wrap gap-x-2 text-xs capitalize text-muted-foreground">
+                    <span>{room.status.replace(/_/g, " ")}</span>
+                    <span>·</span>
+                    <span>{room.housekeeping_status.replace(/_/g, " ")}</span>
+                  </div>
+                </div>
+                <div className="flex shrink-0 items-center gap-1">
+                  <Button
+                    variant="ghost"
+                    size="icon"
+                    aria-label="Edit room"
+                    onClick={() => {
+                      setEditing(room);
+                      setFormOpen(true);
+                    }}
+                  >
+                    <Pencil className="h-4 w-4" />
+                  </Button>
+                  <Button
+                    variant="ghost"
+                    size="icon"
+                    aria-label="Delete room"
+                    onClick={() => setDeleting(room)}
+                  >
+                    <Trash2 className="h-4 w-4 text-destructive" />
+                  </Button>
+                </div>
+              </li>
+            ))}
+          </ul>
+
+          {/* Desktop: aligned grid rows. */}
+          <div className="hidden min-h-0 flex-1 overflow-y-auto [scrollbar-gutter:stable] sm:block">
             {(rooms.data ?? []).map((room) => (
               <div
                 key={room.id}

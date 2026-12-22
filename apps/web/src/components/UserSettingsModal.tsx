@@ -322,11 +322,13 @@ export function UserSettingsModal({
         role="dialog"
         aria-modal="true"
         aria-label="User settings"
-        className="relative z-10 flex h-[40rem] max-h-[88vh] w-full max-w-4xl overflow-hidden rounded-3xl bg-card shadow-xl"
+        className="relative z-10 flex h-[40rem] max-h-[88vh] w-full max-w-4xl flex-col overflow-hidden rounded-3xl bg-card shadow-xl sm:flex-row"
       >
-        {/* Left rail */}
-        <nav className="flex w-56 shrink-0 flex-col gap-1 border-r border-border bg-muted/40 p-3">
-          <p className="px-2 pb-1 pt-1.5 text-xs font-semibold text-muted-foreground">
+        {/* Nav — a horizontal scrolling strip on mobile, a vertical rail on
+            larger screens (the fixed 224px rail would leave no room on a
+            phone). */}
+        <nav className="flex shrink-0 gap-1 overflow-x-auto border-b border-border bg-muted/40 p-2 [-ms-overflow-style:none] [scrollbar-width:none] sm:w-56 sm:flex-col sm:overflow-visible sm:border-b-0 sm:border-r sm:p-3 [&::-webkit-scrollbar]:hidden">
+          <p className="hidden px-2 pb-1 pt-1.5 text-xs font-semibold text-muted-foreground sm:block">
             Settings
           </p>
           {NAV.map((item) => {
@@ -338,7 +340,7 @@ export function UserSettingsModal({
                 type="button"
                 onClick={() => setSection(item.id)}
                 className={cn(
-                  "flex items-center gap-2.5 rounded-lg px-2.5 py-2 text-left text-sm font-medium transition-colors",
+                  "flex shrink-0 items-center gap-2.5 whitespace-nowrap rounded-lg px-2.5 py-2 text-left text-sm font-medium transition-colors",
                   active
                     ? "bg-card text-primary shadow-sm"
                     : "text-muted-foreground hover:text-primary",

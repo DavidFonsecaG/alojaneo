@@ -155,10 +155,10 @@ function RoomRow({
         </div>
       </div>
 
-      <div className="flex items-center gap-2">
+      <div className="flex w-full items-center gap-2 sm:w-auto">
         {mutation.isPending && <Spinner />}
         <Select
-          className="w-40"
+          className="w-full sm:w-40"
           value={room.status}
           disabled={mutation.isPending}
           onChange={(e) =>

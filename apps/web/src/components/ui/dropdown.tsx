@@ -89,7 +89,7 @@ export function Dropdown({
                 : { bottom: coords.bottom }),
               width: coords.width,
             }}
-            className="z-50 animate-fade-in rounded-xl bg-card p-1 shadow-xl ring-1 ring-black/10"
+            className="z-50 max-h-[70dvh] animate-fade-in overflow-y-auto overscroll-contain rounded-xl bg-card p-1 shadow-xl ring-1 ring-black/10"
           >
             {children(() => setOpen(false))}
           </div>,
@@ -115,7 +115,7 @@ export function MenuItem({
       type="button"
       onClick={onClick}
       className={cn(
-        "flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-left text-sm transition-colors hover:bg-accent",
+        "flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2.5 text-left text-sm transition-colors hover:bg-accent",
         danger ? "text-destructive" : "text-foreground",
       )}
     >
