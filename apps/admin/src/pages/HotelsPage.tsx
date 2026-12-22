@@ -14,14 +14,18 @@ export function HotelsPage() {
 
   return (
     <div className="space-y-4">
-      <div className="flex items-center justify-between">
-        <div>
+      <div className="flex items-center justify-between gap-3">
+        <div className="min-w-0">
           <h1 className="text-2xl font-semibold tracking-tight">Hotels</h1>
           <p className="text-sm text-muted-foreground">
             Every hotel on the platform.
           </p>
         </div>
-        <Button type="button" onClick={() => setCreating((v) => !v)}>
+        <Button
+          type="button"
+          onClick={() => setCreating((v) => !v)}
+          className="shrink-0"
+        >
           <Plus className="h-4 w-4" />
           New hotel
         </Button>

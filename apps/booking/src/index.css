@@ -39,6 +39,8 @@
   html {
     /* Don't let iOS bump up text in landscape. */
     -webkit-text-size-adjust: 100%;
+    /* Remove the grey flash when tapping on mobile (ring handles focus). */
+    -webkit-tap-highlight-color: transparent;
   }
 
   body {
@@ -48,8 +50,36 @@
       "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
     -webkit-font-smoothing: antialiased;
     text-rendering: optimizeLegibility;
-    /* Remove the grey flash when tapping on mobile (ring handles focus). */
     -webkit-tap-highlight-color: transparent;
+    /* Kill the pull-to-refresh / rubber-band bounce so a scroll inside the
+       booking flow never yanks the whole page. Harmless in embed mode, where
+       the iframe is sized to its content and never scrolls internally. */
+    overscroll-behavior-y: none;
+  }
+
+  /* Taps fire without the ~300ms click delay, and double-tap never zooms a
+     control (zoom via pinch is untouched). */
+  button,
+  a,
+  [role="button"],
+  summary {
+    touch-action: manipulation;
+  }
+
+  /* Inputs stay at >=16px on phones so iOS doesn't zoom the viewport when a
+     field is focused (the ui primitives already set text-base; this backstops
+     any other control). */
+  input,
+  select,
+  textarea {
+    font-size: max(16px, 1em);
+  }
+  @media (min-width: 640px) {
+    input,
+    select,
+    textarea {
+      font-size: inherit;
+    }
   }
 
   * {
@@ -141,4 +171,48 @@
 }
 .rdp-root .rdp-chevron {
   fill: hsl(var(--muted-foreground));
+}
+/* On touch screens give each day a full 44px target and roomier nav chevrons
+   so the calendar is comfortable to tap, not just to click. */
+@media (pointer: coarse) {
+  .rdp-root {
+    --rdp-day-width: 2.75rem;
+    --rdp-day-height: 2.75rem;
+    --rdp-day_button-width: 2.75rem;
+    --rdp-day_button-height: 2.75rem;
+  }
+  .rdp-root .rdp-button_previous,
+  .rdp-root .rdp-button_next {
+    width: 2.75rem;
+    height: 2.75rem;
+  }
+}
+
+/* Carousel arrows: always tappable on touch devices (which have no hover), but
+   fade in on hover where a pointer can reveal them. Replaces Tailwind's
+   group-hover opacity, which left the arrows invisible on phones. */
+.nav-fade {
+  opacity: 1;
+}
+@media (hover: hover) and (pointer: fine) {
+  .nav-fade {
+    opacity: 0;
+    transition: opacity 150ms var(--ease-out);
+  }
+  .group:hover .nav-fade {
+    opacity: 1;
+  }
+}
+.nav-fade:focus-visible {
+  opacity: 1;
+}
+
+/* Hide the scrollbar on short horizontal strips (thumbnails, calendar overflow)
+   while keeping them swipe-scrollable. */
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
 }

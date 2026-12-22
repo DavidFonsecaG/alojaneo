@@ -33,12 +33,39 @@
     border-color: hsl(var(--border));
   }
 
+  html {
+    /* Native-feel baseline: no gray tap flash, no font inflation in landscape,
+       and the page doesn't rubber-band / pull-to-refresh like a document. */
+    -webkit-tap-highlight-color: transparent;
+    -webkit-text-size-adjust: 100%;
+    overscroll-behavior: none;
+  }
+
   body {
     background-color: hsl(var(--background));
     color: hsl(var(--foreground));
     font-family: "Inter Variable", ui-sans-serif, system-ui, -apple-system,
       "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
     -webkit-font-smoothing: antialiased;
+  }
+
+  /* Tappable controls fire click instantly (no 300ms double-tap wait) and
+     their labels can't be long-press-selected. */
+  button,
+  a,
+  [role="button"] {
+    touch-action: manipulation;
+  }
+
+  /* iOS zooms the page when a focused field is under 16px and never zooms back.
+     Keep the tighter 14px (text-sm) design on precise pointers; bump to 16px on
+     touch so focusing an input never shifts the layout. */
+  @media (pointer: coarse) {
+    input,
+    textarea,
+    select {
+      font-size: 16px;
+    }
   }
 
   * {

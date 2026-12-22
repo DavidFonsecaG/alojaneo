@@ -72,7 +72,7 @@ export function HotelDetailPage() {
                 /{h.slug}
               </a>
             </div>
-            <div className="text-right text-xs text-muted-foreground">
+            <div className="text-xs text-muted-foreground sm:text-right">
               Created {new Date(h.created_at).toLocaleDateString()}
               <br />
               Deposit:{" "}

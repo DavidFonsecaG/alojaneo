@@ -22,7 +22,7 @@ export function LandingPage() {
   }
 
   return (
-    <div className="flex min-h-screen items-center justify-center px-4">
+    <div className="flex min-h-dvh items-center justify-center px-4">
       <Card className="w-full max-w-md p-8">
         <div className="flex flex-col items-center text-center">
           <div className="flex items-center gap-2">

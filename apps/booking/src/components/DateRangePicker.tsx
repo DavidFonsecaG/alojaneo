@@ -90,7 +90,9 @@ export function DateRangePicker({
       <button
         type="button"
         onClick={() => setOpen((o) => !o)}
-        className="flex h-10 w-full items-center gap-2 rounded-lg border border-input bg-card px-3 text-left text-sm shadow-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+        aria-haspopup="dialog"
+        aria-expanded={open}
+        className="flex h-10 w-full items-center gap-2 rounded-lg border border-input bg-card px-3 text-left text-sm shadow-sm transition active:scale-[0.99] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
       >
         <CalendarDays className="h-4 w-4 shrink-0 text-muted-foreground" />
         <span className={cn("truncate", !checkIn && "text-muted-foreground")}>
@@ -99,7 +101,11 @@ export function DateRangePicker({
       </button>
 
       {open && (
-        <div className="absolute left-0 top-full z-30 mt-2 max-w-[calc(100vw-2rem)] overflow-x-auto rounded-2xl border border-border bg-card p-2 shadow-lg">
+        <div
+          role="dialog"
+          aria-label="Choose check-in and check-out dates"
+          className="no-scrollbar animate-rise-in absolute left-0 top-full z-30 mt-2 max-w-[calc(100vw-2rem)] overflow-x-auto rounded-2xl border border-border bg-card p-2 shadow-lg"
+        >
           <DayPicker
             mode="range"
             numberOfMonths={months}

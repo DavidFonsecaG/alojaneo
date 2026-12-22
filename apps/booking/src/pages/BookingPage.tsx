@@ -399,7 +399,7 @@ export function BookingPage() {
           {/* Mobile sticky action bar — on small screens the summary rail is
               below the whole room list, so surface the total + CTA here. */}
           {!embed && step === "browse" && cart.length > 0 && (
-            <div className="animate-slide-up-in fixed inset-x-0 bottom-0 z-40 border-t border-border bg-card/95 px-4 py-3 shadow-[0_-4px_12px_rgba(16,24,40,0.08)] backdrop-blur lg:hidden">
+            <div className="animate-slide-up-in fixed inset-x-0 bottom-0 z-40 border-t border-border bg-card/95 px-4 pt-3 pb-[calc(0.75rem+env(safe-area-inset-bottom))] shadow-[0_-4px_12px_rgba(16,24,40,0.08)] backdrop-blur lg:hidden">
               <div className="mx-auto flex max-w-7xl items-center justify-between gap-3">
                 <div className="leading-tight">
                   <div className="text-xs text-muted-foreground">
@@ -410,7 +410,12 @@ export function BookingPage() {
                     {formatMoney(total, currency)}
                   </div>
                 </div>
-                <Button type="button" size="lg" onClick={goToCheckout}>
+                <Button
+                  type="button"
+                  size="lg"
+                  className="shrink-0 px-8"
+                  onClick={goToCheckout}
+                >
                   Continue
                 </Button>
               </div>
@@ -438,7 +443,7 @@ function Shell({
   const title = hotelName || "Book your stay";
   const showBanner = !embed && !!bannerUrl;
   return (
-    <div className={embed ? "" : "min-h-screen"}>
+    <div className={embed ? "" : "min-h-dvh"}>
       {/* The branded header + banner are the standalone-page chrome. When
           embedded on a hotel's own site, their page already provides those, so
           we drop them and let the engine fill the iframe. */}
@@ -563,24 +568,34 @@ function SearchBar({
             }}
           />
         </Field>
-        <Field label="Guests" htmlFor="g">
-          <Select
-            id="g"
-            className="sm:w-24"
-            value={guests}
-            onChange={(e) => onGuests(Number(e.target.value))}
+        {/* On phones, guests + search share one row (dates own the row above);
+            sm:contents flattens this wrapper so the 3-column template applies on
+            wider screens. */}
+        <div className="grid grid-cols-[7rem_1fr] items-end gap-3 sm:contents">
+          <Field label="Guests" htmlFor="g">
+            <Select
+              id="g"
+              className="sm:w-24"
+              value={guests}
+              onChange={(e) => onGuests(Number(e.target.value))}
+            >
+              {[1, 2, 3, 4, 5, 6].map((n) => (
+                <option key={n} value={n}>
+                  {n}
+                </option>
+              ))}
+            </Select>
+          </Field>
+          <Button
+            type="submit"
+            size="md"
+            className="w-full sm:w-auto sm:px-8"
+            disabled={disabled}
           >
-            {[1, 2, 3, 4, 5, 6].map((n) => (
-              <option key={n} value={n}>
-                {n}
-              </option>
-            ))}
-          </Select>
-        </Field>
-        <Button type="submit" size="md" className="px-8" disabled={disabled}>
-          {disabled && <Spinner />}
-          Search
-        </Button>
+            {disabled && <Spinner />}
+            Search
+          </Button>
+        </div>
       </form>
       {error && <p className="mt-2 text-sm text-destructive">{error}</p>}
     </Card>
@@ -764,11 +779,11 @@ function RoomTypeCard({
                             type="button"
                             aria-label={`Remove one ${rp.name}`}
                             onClick={() => onRemoveOne(rp)}
-                            className="flex size-9 items-center justify-center rounded-full border border-input text-foreground transition duration-150 ease-out hover:bg-muted active:scale-95"
+                            className="flex size-10 items-center justify-center rounded-full border border-input text-foreground transition duration-150 ease-out hover:bg-muted active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                           >
                             <Minus className="h-4 w-4" />
                           </button>
-                          <span className="w-5 text-center text-sm font-semibold tabular-nums">
+                          <span className="w-6 text-center text-sm font-semibold tabular-nums">
                             {qty}
                           </span>
                           <button
@@ -776,7 +791,7 @@ function RoomTypeCard({
                             aria-label={`Add one ${rp.name}`}
                             disabled={remaining <= 0}
                             onClick={() => onAdd(rp)}
-                            className="flex size-9 items-center justify-center rounded-full border border-input text-foreground transition duration-150 ease-out hover:bg-muted active:scale-95 disabled:opacity-40 disabled:active:scale-100"
+                            className="flex size-10 items-center justify-center rounded-full border border-input text-foreground transition duration-150 ease-out hover:bg-muted active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-40 disabled:active:scale-100"
                           >
                             <Plus className="h-4 w-4" />
                           </button>
@@ -836,7 +851,7 @@ function PhotoGallery({ photos, alt }: { photos: string[]; alt: string }) {
               type="button"
               aria-label="Previous photo"
               onClick={() => go(-1)}
-              className="absolute left-2 top-1/2 flex size-9 -translate-y-1/2 items-center justify-center rounded-full bg-black/40 text-white opacity-0 transition-opacity hover:bg-black/60 focus-visible:opacity-100 group-hover:opacity-100"
+              className="nav-fade absolute left-2 top-1/2 flex size-10 -translate-y-1/2 items-center justify-center rounded-full bg-black/45 text-white active:scale-95 hover:bg-black/65 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/70"
             >
               <ChevronLeft className="h-4 w-4" />
             </button>
@@ -844,7 +859,7 @@ function PhotoGallery({ photos, alt }: { photos: string[]; alt: string }) {
               type="button"
               aria-label="Next photo"
               onClick={() => go(1)}
-              className="absolute right-2 top-1/2 flex size-9 -translate-y-1/2 items-center justify-center rounded-full bg-black/40 text-white opacity-0 transition-opacity hover:bg-black/60 focus-visible:opacity-100 group-hover:opacity-100"
+              className="nav-fade absolute right-2 top-1/2 flex size-10 -translate-y-1/2 items-center justify-center rounded-full bg-black/45 text-white active:scale-95 hover:bg-black/65 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/70"
             >
               <ChevronRight className="h-4 w-4" />
             </button>
@@ -855,7 +870,7 @@ function PhotoGallery({ photos, alt }: { photos: string[]; alt: string }) {
         )}
       </div>
       {many && (
-        <div className="flex gap-1.5 overflow-x-auto">
+        <div className="no-scrollbar flex gap-1.5 overflow-x-auto">
           {photos.map((p, i) => (
             <button
               key={i}
@@ -923,7 +938,8 @@ function CartSummary({
                 <button
                   type="button"
                   onClick={() => onRemove(l.key)}
-                  className="text-xs text-muted-foreground hover:text-destructive"
+                  aria-label={`Remove ${l.item.roomType.name}`}
+                  className="-mr-1.5 shrink-0 rounded-md px-1.5 py-1 text-xs text-muted-foreground transition-colors hover:text-destructive focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                 >
                   Remove
                 </button>
@@ -1074,7 +1090,7 @@ function CheckoutForm({
       <button
         type="button"
         onClick={onBack}
-        className="inline-flex items-center gap-1 text-xs text-muted-foreground hover:text-foreground"
+        className="-ml-1.5 inline-flex items-center gap-1 rounded-md px-1.5 py-1 text-xs text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
       >
         <ArrowLeft className="h-3.5 w-3.5" />
         Back to rooms

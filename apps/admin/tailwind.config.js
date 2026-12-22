@@ -1,6 +1,11 @@
 /** @type {import('tailwindcss').Config} */
 export default {
   content: ["./index.html", "./src/**/*.{ts,tsx}"],
+  // Compile `hover:` to `@media (hover: hover)` so hover styles never stick to
+  // the first tap on touch devices (press feedback lives on `:active` instead).
+  future: {
+    hoverOnlyWhenSupported: true,
+  },
   theme: {
     extend: {
       fontFamily: {
