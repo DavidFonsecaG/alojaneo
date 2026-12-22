@@ -98,6 +98,10 @@ export async function userRoutes(app: FastifyInstance) {
         if (existing.user_id === req.userId && nextRole !== existing.role) {
           return { ownRole: true as const };
         }
+        // Don't let a user escalate their own permissions.
+        if (existing.user_id === req.userId && body.permissions !== undefined) {
+          return { ownPerms: true as const };
+        }
         if (existing.role === "admin" && nextRole !== "admin") {
           const [{ count }] = await tx`
             select count(*)::int as count from hotel_users where role = 'admin'
@@ -128,6 +132,10 @@ export async function userRoutes(app: FastifyInstance) {
         return reply
           .code(409)
           .send({ error: "You can't change your own role." });
+      if ("ownPerms" in result)
+        return reply
+          .code(409)
+          .send({ error: "You can't change your own permissions." });
       if ("lastAdmin" in result)
         return reply
           .code(409)
