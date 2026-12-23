@@ -15,6 +15,7 @@ import {
   Plus,
   ShieldCheck,
   Users,
+  X,
 } from "lucide-react";
 import { Button, Card, Field, Input, Select, Spinner } from "../components/ui";
 import { DateRangePicker } from "../components/DateRangePicker";
@@ -657,8 +658,10 @@ function RoomTypeCard({
 }) {
   const { roomType, availableCount, ratePlans } = item;
   const remaining = availableCount - lines.length;
+  const [detailsOpen, setDetailsOpen] = useState(false);
 
   return (
+    <>
     <Card
       className="animate-rise-in overflow-hidden"
       // Short stagger so the results cascade in rather than snapping as a block;
@@ -669,7 +672,11 @@ function RoomTypeCard({
           gives the card and the photo that fills it a touch more presence; the
           content spacer absorbs the slack. */}
       <div className="grid gap-0 sm:min-h-[22rem] sm:grid-cols-[18rem_1fr]">
-        <PhotoGallery photos={roomType.photos} alt={roomType.name} />
+        <PhotoGallery
+          photos={roomType.photos}
+          alt={roomType.name}
+          remaining={remaining}
+        />
 
         <div className="flex flex-col p-5">
           <div className="flex items-start justify-between gap-3">
@@ -682,9 +689,13 @@ function RoomTypeCard({
                 Sleeps {roomType.maxOccupancy}
                 <span aria-hidden>·</span>
                 {remaining > 0 ? (
-                  <span>
-                    {remaining} room{remaining === 1 ? "" : "s"} left
-                  </span>
+                  remaining <= 2 ? (
+                    <span className="font-semibold text-amber-600">
+                      Only {remaining} left
+                    </span>
+                  ) : (
+                    <span>{remaining} rooms left</span>
+                  )
                 ) : (
                   <span className="text-destructive">Fully selected</span>
                 )}
@@ -717,6 +728,14 @@ function RoomTypeCard({
               )}
             </ul>
           )}
+
+          <button
+            type="button"
+            onClick={() => setDetailsOpen(true)}
+            className="mt-3 inline-flex w-fit items-center gap-1 rounded text-sm font-medium text-primary underline-offset-4 transition-colors hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+          >
+            View details
+          </button>
 
           {/* Spacer keeps a minimum gap and eats any extra height, pinning the
               divider + rates to the bottom of the card so they line up with the
@@ -816,15 +835,40 @@ function RoomTypeCard({
         </div>
       </div>
     </Card>
+    {detailsOpen && (
+      <RoomDetailsModal
+        roomType={roomType}
+        onClose={() => setDetailsOpen(false)}
+      />
+    )}
+    </>
   );
 }
 
-function PhotoGallery({ photos, alt }: { photos: string[]; alt: string }) {
+function PhotoGallery({
+  photos,
+  alt,
+  remaining,
+}: {
+  photos: string[];
+  alt: string;
+  remaining?: number;
+}) {
   const [active, setActive] = useState(0);
+
+  // Low-stock urgency cue, shown only when 1–2 rooms of this type are still
+  // free for the dates — a deliberate warm accent reserved for scarcity.
+  const scarce = typeof remaining === "number" && remaining > 0 && remaining <= 2;
+  const scarcityBadge = scarce ? (
+    <span className="absolute left-2 top-2 z-10 rounded-full bg-amber-500 px-2.5 py-1 text-[11px] font-semibold text-white shadow-sm">
+      Only {remaining} left
+    </span>
+  ) : null;
 
   if (photos.length === 0) {
     return (
-      <div className="flex min-h-[10rem] items-center justify-center bg-muted text-muted-foreground sm:h-full">
+      <div className="relative flex min-h-[10rem] items-center justify-center bg-muted text-muted-foreground sm:h-full">
+        {scarcityBadge}
         <ImageOff className="h-8 w-8" />
       </div>
     );
@@ -840,6 +884,7 @@ function PhotoGallery({ photos, alt }: { photos: string[]; alt: string }) {
           positioned to cover it, so a tall/portrait source image is cropped to
           fit instead of stretching the card taller than its neighbours. */}
       <div className="group relative sm:min-h-0 sm:flex-1 sm:overflow-hidden sm:rounded-2xl">
+        {scarcityBadge}
         <img
           src={photos[active]}
           alt={many ? `${alt} — photo ${active + 1} of ${photos.length}` : alt}
@@ -880,6 +925,163 @@ function PhotoGallery({ photos, alt }: { photos: string[]; alt: string }) {
               onClick={() => setActive(i)}
               className={
                 "h-10 w-14 shrink-0 overflow-hidden rounded-lg ring-2 ring-offset-1 " +
+                (i === active ? "ring-primary" : "ring-transparent")
+              }
+            >
+              <img src={p} alt="" className="h-full w-full object-cover" />
+            </button>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
+// Full-screen room detail — all photos, the complete amenity list, and the
+// untruncated description. Bottom-sheet on phones, centered dialog on desktop.
+function RoomDetailsModal({
+  roomType,
+  onClose,
+}: {
+  roomType: AvailabilityItem["roomType"];
+  onClose: () => void;
+}) {
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") onClose();
+    };
+    document.addEventListener("keydown", onKey);
+    // Lock background scroll while the sheet is open.
+    const prev = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    return () => {
+      document.removeEventListener("keydown", onKey);
+      document.body.style.overflow = prev;
+    };
+  }, [onClose]);
+
+  return (
+    <div
+      className="fixed inset-0 z-50 flex items-end justify-center bg-black/50 sm:items-center sm:p-4"
+      role="dialog"
+      aria-modal="true"
+      aria-label={roomType.name}
+      onClick={onClose}
+    >
+      <div
+        className="animate-slide-up-in relative flex max-h-[92dvh] w-full flex-col overflow-hidden rounded-t-3xl bg-card sm:max-w-2xl sm:rounded-3xl sm:[animation:pop-in_320ms_var(--ease-out)_both]"
+        onClick={(e) => e.stopPropagation()}
+      >
+        {/* Grab handle — the native "drag me down" affordance on mobile. */}
+        <div className="flex justify-center pt-2.5 sm:hidden">
+          <div className="h-1 w-9 rounded-full bg-border" />
+        </div>
+        <button
+          type="button"
+          aria-label="Close"
+          onClick={onClose}
+          className="absolute right-3 top-3 z-20 flex size-9 items-center justify-center rounded-full bg-black/40 text-white backdrop-blur transition hover:bg-black/60 active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/70"
+        >
+          <X className="h-4 w-4" />
+        </button>
+
+        <div className="overflow-y-auto overscroll-contain">
+          <ModalGallery photos={roomType.photos} alt={roomType.name} />
+          <div className="p-5 sm:p-6">
+            <h2 className="text-xl font-semibold tracking-tight">
+              {roomType.name}
+            </h2>
+            <div className="mt-1 flex items-center gap-1.5 text-sm text-muted-foreground">
+              <Users className="h-4 w-4" />
+              Sleeps {roomType.maxOccupancy}
+            </div>
+            {roomType.description && (
+              <p className="mt-4 whitespace-pre-line text-sm leading-relaxed text-foreground/80">
+                {roomType.description}
+              </p>
+            )}
+            {roomType.amenities.length > 0 && (
+              <div className="mt-5">
+                <h3 className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+                  Amenities
+                </h3>
+                <ul className="mt-2.5 grid grid-cols-2 gap-x-4 gap-y-2 sm:grid-cols-3">
+                  {roomType.amenities.map((a) => (
+                    <li key={a} className="flex items-center gap-2 text-sm">
+                      <Check className="h-4 w-4 shrink-0 text-primary" />
+                      {amenityLabel(a)}
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            )}
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+// Larger gallery for the detail modal: a tall hero image, prev/next, a counter,
+// and a scrollable thumbnail strip.
+function ModalGallery({ photos, alt }: { photos: string[]; alt: string }) {
+  const [active, setActive] = useState(0);
+
+  if (photos.length === 0) {
+    return (
+      <div className="flex h-56 items-center justify-center bg-muted text-muted-foreground sm:h-72">
+        <ImageOff className="h-10 w-10" />
+      </div>
+    );
+  }
+
+  const many = photos.length > 1;
+  const go = (dir: number) =>
+    setActive((i) => (i + dir + photos.length) % photos.length);
+
+  return (
+    <div className="bg-muted">
+      <div className="relative h-60 w-full sm:h-80">
+        <img
+          src={photos[active]}
+          alt={many ? `${alt} — photo ${active + 1} of ${photos.length}` : alt}
+          className="h-full w-full object-cover"
+        />
+        {many && (
+          <>
+            <button
+              type="button"
+              aria-label="Previous photo"
+              onClick={() => go(-1)}
+              className="absolute left-2 top-1/2 flex size-10 -translate-y-1/2 items-center justify-center rounded-full bg-black/45 text-white transition hover:bg-black/65 active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/70"
+            >
+              <ChevronLeft className="h-4 w-4" />
+            </button>
+            <button
+              type="button"
+              aria-label="Next photo"
+              onClick={() => go(1)}
+              className="absolute right-2 top-1/2 flex size-10 -translate-y-1/2 items-center justify-center rounded-full bg-black/45 text-white transition hover:bg-black/65 active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/70"
+            >
+              <ChevronRight className="h-4 w-4" />
+            </button>
+            <span className="pointer-events-none absolute bottom-2 right-2 rounded-full bg-black/50 px-2 py-0.5 text-[11px] font-medium tabular-nums text-white">
+              {active + 1}/{photos.length}
+            </span>
+          </>
+        )}
+      </div>
+      {many && (
+        <div className="no-scrollbar flex gap-1.5 overflow-x-auto p-2">
+          {photos.map((p, i) => (
+            <button
+              key={i}
+              type="button"
+              aria-label={`View photo ${i + 1}`}
+              aria-current={i === active ? "true" : undefined}
+              onClick={() => setActive(i)}
+              className={
+                "h-12 w-16 shrink-0 overflow-hidden rounded-lg ring-2 ring-offset-1 " +
                 (i === active ? "ring-primary" : "ring-transparent")
               }
             >
