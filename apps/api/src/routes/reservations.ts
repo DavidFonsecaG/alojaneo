@@ -24,6 +24,55 @@ const createReservationSchema = z.object({
   source: z.string().optional(),
 });
 
+// ── Bulk reservation import (migration off another PMS, e.g. Little Hotelier) ──
+// One row = one room-stay. The importer resolves a room (by number, else an
+// available room of the named type), matches/creates the guest by email, and
+// records the source so the rows are traceable and re-runs are idempotent.
+const RESERVATION_STATUSES = [
+  "confirmed",
+  "checked_in",
+  "checked_out",
+  "cancelled",
+  "no_show",
+] as const;
+
+const importRowSchema = z
+  .object({
+    // The source PMS's reservation id — used to skip rows already imported.
+    externalId: z.string().min(1).optional(),
+    guest: z.object({
+      firstName: z.string().min(1),
+      lastName: z.string().optional().default(""),
+      email: z.string().email().optional(),
+      phone: z.string().optional(),
+    }),
+    // Assign to a specific room by number, or let the importer pick a free
+    // room of this type. At least one is required.
+    roomNumber: z.string().min(1).optional(),
+    roomTypeName: z.string().min(1).optional(),
+    checkIn: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+    checkOut: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+    rateCents: z.number().int().nonnegative().default(0),
+    status: z.enum(RESERVATION_STATUSES).default("confirmed"),
+  })
+  .refine((r) => r.checkOut > r.checkIn, {
+    message: "checkOut must be after checkIn",
+  })
+  .refine((r) => r.roomNumber || r.roomTypeName, {
+    message: "roomNumber or roomTypeName is required",
+  });
+
+const importBodySchema = z.object({
+  // Where these came from, stored on reservations.channel (e.g.
+  // "little_hotelier"). source defaults to "import".
+  channel: z.string().optional(),
+  source: z.string().optional(),
+  rows: z.array(importRowSchema).min(1).max(2000),
+});
+
+// A single import can be a few hundred KB of JSON — lift the 1MB default a bit.
+const IMPORT_BODY_LIMIT = 8 * 1024 * 1024;
+
 const updateRoomStatusSchema = z.object({
   status: z.enum([
     "confirmed",
@@ -157,6 +206,203 @@ export async function reservationRoutes(app: FastifyInstance) {
       throw err;
     }
   });
+
+  // POST /reservations/import — bulk-create reservations from another PMS.
+  // Each row is handled in its own transaction so one bad row doesn't abort the
+  // batch; the response reports per-row outcomes (imported / skipped / error).
+  app.post(
+    "/reservations/import",
+    { bodyLimit: IMPORT_BODY_LIMIT },
+    async (req, reply) => {
+      const body = importBodySchema.parse(req.body);
+      const channel = body.channel ?? "import";
+      const source = body.source ?? "import";
+
+      type RowResult = {
+        row: number;
+        status: "imported" | "skipped" | "error";
+        bookingRef?: string;
+        reason?: string;
+      };
+      const results: RowResult[] = [];
+
+      for (let i = 0; i < body.rows.length; i++) {
+        const row = body.rows[i];
+        // Cancelled / no-show stays don't hold inventory, so they never clash
+        // with (or displace) a live booking.
+        const blocksAvailability =
+          row.status !== "cancelled" && row.status !== "no_show";
+        try {
+          const outcome = await withTenant<Omit<RowResult, "row">>(
+            req.hotelId,
+            async (tx) => {
+              // Idempotency: skip a row already imported under the same id.
+              if (row.externalId) {
+                const [dup] = await tx`
+                  select booking_ref from reservations
+                  where hotel_id = ${req.hotelId}
+                    and external_reservation_id = ${row.externalId}
+                `;
+                if (dup)
+                  return {
+                    status: "skipped",
+                    reason: "Already imported",
+                    bookingRef: dup.booking_ref,
+                  };
+              }
+
+              // Resolve the room: explicit number, else a free room of the type.
+              let roomId: string;
+              if (row.roomNumber) {
+                const [rm] = await tx`
+                  select id from rooms
+                  where hotel_id = ${req.hotelId}
+                    and room_number = ${row.roomNumber}
+                `;
+                if (!rm)
+                  return {
+                    status: "error",
+                    reason: `Room ${row.roomNumber} not found`,
+                  };
+                roomId = rm.id as string;
+                if (blocksAvailability) {
+                  const [conflict] = await tx`
+                    select 1 from reservation_rooms
+                    where room_id = ${roomId}
+                      and status not in ('cancelled', 'no_show')
+                      and check_in < ${row.checkOut}
+                      and check_out > ${row.checkIn}
+                    limit 1
+                  `;
+                  if (conflict)
+                    return {
+                      status: "skipped",
+                      reason: `Room ${row.roomNumber} overlaps an existing stay`,
+                    };
+                }
+              } else {
+                const [rt] = await tx`
+                  select id from room_types
+                  where hotel_id = ${req.hotelId}
+                    and lower(name) = lower(${row.roomTypeName!})
+                `;
+                if (!rt)
+                  return {
+                    status: "error",
+                    reason: `Room type "${row.roomTypeName}" not found`,
+                  };
+                if (blocksAvailability) {
+                  const [free] = await tx`
+                    select r.id from rooms r
+                    where r.hotel_id = ${req.hotelId}
+                      and r.room_type_id = ${rt.id}
+                      and r.status = 'available'
+                      and r.id not in (
+                        select rr.room_id from reservation_rooms rr
+                        where rr.check_in < ${row.checkOut}
+                          and rr.check_out > ${row.checkIn}
+                          and rr.status not in ('cancelled', 'no_show')
+                      )
+                    limit 1
+                  `;
+                  if (!free)
+                    return {
+                      status: "skipped",
+                      reason: `No free "${row.roomTypeName}" room for ${row.checkIn}–${row.checkOut}`,
+                    };
+                  roomId = free.id as string;
+                } else {
+                  // Cancelled/no-show: any room of the type will do (it holds
+                  // nothing), just so the record has a home.
+                  const [any] = await tx`
+                    select id from rooms
+                    where hotel_id = ${req.hotelId}
+                      and room_type_id = ${rt.id}
+                    limit 1
+                  `;
+                  if (!any)
+                    return {
+                      status: "error",
+                      reason: `No rooms exist for "${row.roomTypeName}"`,
+                    };
+                  roomId = any.id as string;
+                }
+              }
+
+              // Match the guest by email within the hotel, else create one.
+              let guest: { id: string } | undefined;
+              if (row.guest.email) {
+                [guest] = await tx`
+                  select id from guests
+                  where hotel_id = ${req.hotelId} and email = ${row.guest.email}
+                `;
+              }
+              if (!guest) {
+                [guest] = await tx`
+                  insert into guests (hotel_id, first_name, last_name, email, phone)
+                  values (${req.hotelId}, ${row.guest.firstName},
+                          ${row.guest.lastName ?? ""}, ${row.guest.email ?? null},
+                          ${row.guest.phone ?? null})
+                  returning id
+                `;
+              }
+
+              const [{ booking_seq }] = await tx`
+                update hotels set booking_seq = booking_seq + 1
+                where id = ${req.hotelId}
+                returning booking_seq
+              `;
+              const bookingRef = `BK-${booking_seq}`;
+
+              const [reservation] = await tx`
+                insert into reservations
+                  (hotel_id, guest_id, total_amount_cents, source, channel,
+                   external_reservation_id, created_by, booking_ref)
+                values
+                  (${req.hotelId}, ${guest!.id}, ${row.rateCents}, ${source},
+                   ${channel}, ${row.externalId ?? null}, ${req.userId}, ${bookingRef})
+                returning id, booking_ref
+              `;
+
+              await tx`
+                insert into reservation_rooms
+                  (reservation_id, room_id, rate_cents, check_in, check_out, status)
+                values
+                  (${reservation.id}, ${roomId}, ${row.rateCents},
+                   ${row.checkIn}, ${row.checkOut}, ${row.status})
+              `;
+
+              return { status: "imported", bookingRef: reservation.booking_ref };
+            },
+          );
+          results.push({ row: i, ...outcome });
+        } catch (err) {
+          // The exclusion constraint fires if a row collides with another row
+          // imported earlier in this same batch for the same room/dates.
+          if ((err as { code?: string })?.code === "23P01") {
+            results.push({
+              row: i,
+              status: "skipped",
+              reason: "Overlaps another stay for this room",
+            });
+          } else {
+            results.push({
+              row: i,
+              status: "error",
+              reason: (err as Error).message,
+            });
+          }
+        }
+      }
+
+      return reply.send({
+        imported: results.filter((r) => r.status === "imported").length,
+        skipped: results.filter((r) => r.status === "skipped").length,
+        errors: results.filter((r) => r.status === "error").length,
+        results,
+      });
+    },
+  );
 
   // GET /reservations — list reservations with optional filters
   app.get("/reservations", async (req) => {
