@@ -485,3 +485,155 @@ describe("double-booking prevention", () => {
     expect(rebook.statusCode).toBe(201);
   });
 });
+
+// The staff list summarises each booking from its rooms in one grouped pass
+// (room_count, earliest check-in, latest check-out, and a status rollup).
+// These assert that rollup directly — it's the behaviour most sensitive to how
+// the summary is computed — across a multi-room booking with differing dates.
+describe("reservation list summary rollup", () => {
+  let app: FastifyInstance;
+  let token: string;
+  let roomTypeId: string;
+  let room1Id: string;
+  let room2Id: string;
+  let guestId: string;
+  let reservationId: string;
+  let room1StayId: string;
+  let room2StayId: string;
+
+  const date = (v: string | null) =>
+    v ? new Date(v).toISOString().slice(0, 10) : null;
+
+  async function listItem() {
+    const res = await app.inject({
+      method: "GET",
+      url: "/reservations",
+      headers: { authorization: `Bearer ${token}` },
+    });
+    expect(res.statusCode).toBe(200);
+    const item = JSON.parse(res.body).find(
+      (r: any) => r.id === reservationId,
+    );
+    expect(item).toBeDefined();
+    return item;
+  }
+
+  const setStatus = (stayId: string, status: string) =>
+    app.inject({
+      method: "PATCH",
+      url: `/reservation-rooms/${stayId}/status`,
+      headers: { authorization: `Bearer ${token}` },
+      payload: { status },
+    });
+
+  beforeAll(async () => {
+    app = buildApp();
+    await app.ready();
+    const ts = Date.now();
+
+    token = (
+      await signupHotel(app, {
+        hotelName: "Rollup Test Hotel",
+        email: `rollup-${ts}@test.com`,
+        password: "password123",
+      })
+    ).token;
+
+    const rtRes = await app.inject({
+      method: "POST",
+      url: "/room-types",
+      headers: { authorization: `Bearer ${token}` },
+      payload: { name: "Suite", maxOccupancy: 4 },
+    });
+    roomTypeId = JSON.parse(rtRes.body).id;
+
+    const r1 = await app.inject({
+      method: "POST",
+      url: "/rooms",
+      headers: { authorization: `Bearer ${token}` },
+      payload: { roomTypeId, roomNumber: "301" },
+    });
+    room1Id = JSON.parse(r1.body).id;
+
+    const r2 = await app.inject({
+      method: "POST",
+      url: "/rooms",
+      headers: { authorization: `Bearer ${token}` },
+      payload: { roomTypeId, roomNumber: "302" },
+    });
+    room2Id = JSON.parse(r2.body).id;
+
+    const gRes = await app.inject({
+      method: "POST",
+      url: "/guests",
+      headers: { authorization: `Bearer ${token}` },
+      payload: { firstName: "Sam", lastName: "Rollup", email: "sam@test.com" },
+    });
+    guestId = JSON.parse(gRes.body).id;
+
+    // Two rooms with DIFFERENT date spans, so min(check_in)/max(check_out)
+    // must come from different rows — a single-row read would get them wrong.
+    const resv = await app.inject({
+      method: "POST",
+      url: "/reservations",
+      headers: { authorization: `Bearer ${token}` },
+      payload: {
+        guestId,
+        rooms: [
+          {
+            roomId: room1Id,
+            rateCents: 20000,
+            checkIn: "2027-03-01",
+            checkOut: "2027-03-05",
+          },
+          {
+            roomId: room2Id,
+            rateCents: 20000,
+            checkIn: "2027-03-03",
+            checkOut: "2027-03-10",
+          },
+        ],
+      },
+    });
+    expect(resv.statusCode).toBe(201);
+    const body = JSON.parse(resv.body);
+    reservationId = body.id;
+    // Pair the stay id with its room so status changes are unambiguous.
+    room1StayId = body.rooms.find((r: any) => r.room_id === room1Id).id;
+    room2StayId = body.rooms.find((r: any) => r.room_id === room2Id).id;
+  });
+
+  it("aggregates room_count and the min/max date span across rooms", async () => {
+    const item = await listItem();
+    expect(item.room_count).toBe(2);
+    expect(date(item.check_in)).toBe("2027-03-01"); // earliest of the two
+    expect(date(item.check_out)).toBe("2027-03-10"); // latest of the two
+    expect(item.status).toBe("confirmed");
+  });
+
+  it("rolls up to 'active' when any room is checked in", async () => {
+    expect((await setStatus(room1StayId, "checked_in")).statusCode).toBe(200);
+    expect((await listItem()).status).toBe("active");
+  });
+
+  it("rolls up to 'checked_out' only when every room is checked out", async () => {
+    // One room out, the other still checked in → checked_in wins → 'active'.
+    expect((await setStatus(room1StayId, "checked_out")).statusCode).toBe(200);
+    expect((await setStatus(room2StayId, "checked_in")).statusCode).toBe(200);
+    expect((await listItem()).status).toBe("active");
+
+    // Now both out → 'checked_out'.
+    expect((await setStatus(room2StayId, "checked_out")).statusCode).toBe(200);
+    expect((await listItem()).status).toBe("checked_out");
+  });
+
+  it("rolls up to 'cancelled' only when every room is cancelled", async () => {
+    expect((await setStatus(room1StayId, "cancelled")).statusCode).toBe(200);
+    // Mixed: one cancelled, one checked_out. Not all-cancelled and not
+    // all-checked-out, so the rollup falls through to its default 'confirmed'.
+    expect((await listItem()).status).toBe("confirmed");
+
+    expect((await setStatus(room2StayId, "cancelled")).statusCode).toBe(200);
+    expect((await listItem()).status).toBe("cancelled");
+  });
+});
