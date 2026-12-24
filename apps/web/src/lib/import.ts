@@ -105,10 +105,22 @@ export function parseDmyDate(raw: string): string | null {
     .padStart(2, "0")}`;
 }
 
-// Dollars string like "750.0" → integer cents. NaN-safe.
+// Dollars string like "750.0" → integer cents, clamped non-negative (the API
+// rejects negative rates). NaN-safe.
 export function dollarsToCents(raw: string): number {
   const n = parseFloat(raw.replace(/[^0-9.\-]/g, ""));
-  return Number.isFinite(n) ? Math.round(n * 100) : 0;
+  return Number.isFinite(n) ? Math.max(0, Math.round(n * 100)) : 0;
+}
+
+// Mirrors Zod 4.x's email validator (the API uses `z.string().email()`), so any
+// address we keep will pass server validation. It's ASCII-only, which rejects
+// accented domains/locals (e.g. "diseñafuturo.com") — those are dropped and the
+// booking is imported without an email rather than failing the whole batch.
+const EMAIL_RE =
+  /^(?:[A-Za-z0-9_'+\-]+\.)*[A-Za-z0-9_'+\-]*[A-Za-z0-9_+-]@(?:[A-Za-z0-9][A-Za-z0-9\-]*\.)+[A-Za-z]{2,}$/;
+
+export function isValidEmail(raw: string): boolean {
+  return EMAIL_RE.test(raw);
 }
 
 // Split a comma-separated list cell into trimmed, non-empty parts.
@@ -232,11 +244,14 @@ export function buildPreview(
       hasWarn = true;
     };
 
+    const emailOk = email !== "" && isValidEmail(email);
+
     if (!firstName) fail("Missing guest first name");
     if (!checkIn || !checkOut) fail("Missing or unreadable check-in/check-out");
     else if (checkOut <= checkIn) fail("Check-out is not after check-in");
     if (count === 0) fail("No room on this booking");
     if (!email) warn("No email — guest created without one");
+    else if (!emailOk) warn("Invalid email — importing without it");
     if (typeNames.length && numbers.length && typeNames.length !== numbers.length)
       warn("Room types and room numbers don't line up — matched by position");
 
@@ -295,7 +310,7 @@ export function buildPreview(
         guest: {
           firstName,
           lastName,
-          email: email || undefined,
+          email: emailOk ? email : undefined,
           phone: phone || undefined,
         },
         checkIn,
