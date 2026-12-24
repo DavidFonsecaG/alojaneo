@@ -25,9 +25,12 @@ const createReservationSchema = z.object({
 });
 
 // ── Bulk reservation import (migration off another PMS, e.g. Little Hotelier) ──
-// One row = one room-stay. The importer resolves a room (by number, else an
-// available room of the named type), matches/creates the guest by email, and
-// records the source so the rows are traceable and re-runs are idempotent.
+// One row = one booking (a reservation "folder"), which may hold several rooms
+// — a multi-room booking in the source PMS becomes one reservation with several
+// reservation_rooms here, preserving the folder model. For each row the importer
+// resolves every room (by number, else an available room of the named type),
+// matches/creates the guest by email, and records the source so the rows are
+// traceable and re-runs are idempotent (keyed on the source's reservation id).
 const RESERVATION_STATUSES = [
   "confirmed",
   "checked_in",
@@ -35,6 +38,18 @@ const RESERVATION_STATUSES = [
   "cancelled",
   "no_show",
 ] as const;
+
+const importRoomSchema = z
+  .object({
+    // Assign to a specific room by number, or let the importer pick a free
+    // room of this type. At least one is required.
+    roomNumber: z.string().min(1).optional(),
+    roomTypeName: z.string().min(1).optional(),
+    rateCents: z.number().int().nonnegative().default(0),
+  })
+  .refine((r) => r.roomNumber || r.roomTypeName, {
+    message: "roomNumber or roomTypeName is required",
+  });
 
 const importRowSchema = z
   .object({
@@ -46,20 +61,17 @@ const importRowSchema = z
       email: z.string().email().optional(),
       phone: z.string().optional(),
     }),
-    // Assign to a specific room by number, or let the importer pick a free
-    // room of this type. At least one is required.
-    roomNumber: z.string().min(1).optional(),
-    roomTypeName: z.string().min(1).optional(),
     checkIn: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
     checkOut: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
-    rateCents: z.number().int().nonnegative().default(0),
+    // Booking-level status, applied to every room of the booking.
     status: z.enum(RESERVATION_STATUSES).default("confirmed"),
+    // Per-booking sales channel (e.g. the OTA name). Falls back to the
+    // batch-level channel when omitted.
+    channel: z.string().min(1).optional(),
+    rooms: z.array(importRoomSchema).min(1).max(50),
   })
   .refine((r) => r.checkOut > r.checkIn, {
     message: "checkOut must be after checkIn",
-  })
-  .refine((r) => r.roomNumber || r.roomTypeName, {
-    message: "roomNumber or roomTypeName is required",
   });
 
 const importBodySchema = z.object({
@@ -251,82 +263,101 @@ export async function reservationRoutes(app: FastifyInstance) {
                   };
               }
 
-              // Resolve the room: explicit number, else a free room of the type.
-              let roomId: string;
-              if (row.roomNumber) {
-                const [rm] = await tx`
-                  select id from rooms
-                  where hotel_id = ${req.hotelId}
-                    and room_number = ${row.roomNumber}
-                `;
-                if (!rm)
-                  return {
-                    status: "error",
-                    reason: `Room ${row.roomNumber} not found`,
-                  };
-                roomId = rm.id as string;
-                if (blocksAvailability) {
-                  const [conflict] = await tx`
-                    select 1 from reservation_rooms
-                    where room_id = ${roomId}
-                      and status not in ('cancelled', 'no_show')
-                      and check_in < ${row.checkOut}
-                      and check_out > ${row.checkIn}
-                    limit 1
-                  `;
-                  if (conflict)
-                    return {
-                      status: "skipped",
-                      reason: `Room ${row.roomNumber} overlaps an existing stay`,
-                    };
-                }
-              } else {
-                const [rt] = await tx`
-                  select id from room_types
-                  where hotel_id = ${req.hotelId}
-                    and lower(name) = lower(${row.roomTypeName!})
-                `;
-                if (!rt)
-                  return {
-                    status: "error",
-                    reason: `Room type "${row.roomTypeName}" not found`,
-                  };
-                if (blocksAvailability) {
-                  const [free] = await tx`
-                    select r.id from rooms r
-                    where r.hotel_id = ${req.hotelId}
-                      and r.room_type_id = ${rt.id}
-                      and r.status = 'available'
-                      and r.id not in (
-                        select rr.room_id from reservation_rooms rr
-                        where rr.check_in < ${row.checkOut}
-                          and rr.check_out > ${row.checkIn}
-                          and rr.status not in ('cancelled', 'no_show')
-                      )
-                    limit 1
-                  `;
-                  if (!free)
-                    return {
-                      status: "skipped",
-                      reason: `No free "${row.roomTypeName}" room for ${row.checkIn}–${row.checkOut}`,
-                    };
-                  roomId = free.id as string;
-                } else {
-                  // Cancelled/no-show: any room of the type will do (it holds
-                  // nothing), just so the record has a home.
-                  const [any] = await tx`
+              // Resolve every room of the booking up front. The folder is
+              // all-or-nothing: if any room can't be placed, the whole booking
+              // is reported (error / skipped) rather than a partial folder.
+              const resolved: string[] = [];
+              const usedRoomIds = new Set<string>();
+              for (const roomReq of row.rooms) {
+                let roomId: string;
+                if (roomReq.roomNumber) {
+                  const [rm] = await tx`
                     select id from rooms
                     where hotel_id = ${req.hotelId}
-                      and room_type_id = ${rt.id}
-                    limit 1
+                      and room_number = ${roomReq.roomNumber}
                   `;
-                  if (!any)
+                  if (!rm)
                     return {
                       status: "error",
-                      reason: `No rooms exist for "${row.roomTypeName}"`,
+                      reason: `Room ${roomReq.roomNumber} not found`,
                     };
-                  roomId = any.id as string;
+                  roomId = rm.id as string;
+                  if (usedRoomIds.has(roomId))
+                    return {
+                      status: "error",
+                      reason: `Room ${roomReq.roomNumber} is listed twice in this booking`,
+                    };
+                  if (blocksAvailability) {
+                    const [conflict] = await tx`
+                      select 1 from reservation_rooms
+                      where room_id = ${roomId}
+                        and status not in ('cancelled', 'no_show')
+                        and check_in < ${row.checkOut}
+                        and check_out > ${row.checkIn}
+                      limit 1
+                    `;
+                    if (conflict)
+                      return {
+                        status: "skipped",
+                        reason: `Room ${roomReq.roomNumber} overlaps an existing stay`,
+                      };
+                  }
+                } else {
+                  const [rt] = await tx`
+                    select id from room_types
+                    where hotel_id = ${req.hotelId}
+                      and lower(name) = lower(${roomReq.roomTypeName!})
+                  `;
+                  if (!rt)
+                    return {
+                      status: "error",
+                      reason: `Room type "${roomReq.roomTypeName}" not found`,
+                    };
+                  if (blocksAvailability) {
+                    // A free room of the type, excluding ones already taken by
+                    // earlier rooms of THIS booking.
+                    const chosen = [...usedRoomIds];
+                    const [free] = await tx`
+                      select r.id from rooms r
+                      where r.hotel_id = ${req.hotelId}
+                        and r.room_type_id = ${rt.id}
+                        and r.status = 'available'
+                        and r.id <> all(${chosen}::uuid[])
+                        and r.id not in (
+                          select rr.room_id from reservation_rooms rr
+                          where rr.check_in < ${row.checkOut}
+                            and rr.check_out > ${row.checkIn}
+                            and rr.status not in ('cancelled', 'no_show')
+                        )
+                      limit 1
+                    `;
+                    if (!free)
+                      return {
+                        status: "skipped",
+                        reason: `No free "${roomReq.roomTypeName}" room for ${row.checkIn}–${row.checkOut}`,
+                      };
+                    roomId = free.id as string;
+                  } else {
+                    // Cancelled/no-show: any room of the type will do (it holds
+                    // nothing), just so the record has a home.
+                    const chosen = [...usedRoomIds];
+                    const [any] = await tx`
+                      select id from rooms
+                      where hotel_id = ${req.hotelId}
+                        and room_type_id = ${rt.id}
+                        and id <> all(${chosen}::uuid[])
+                      limit 1
+                    `;
+                    if (!any)
+                      return {
+                        status: "error",
+                        reason: `No rooms exist for "${roomReq.roomTypeName}"`,
+                      };
+                    roomId = any.id as string;
+                  }
                 }
+                resolved.push(roomId);
+                usedRoomIds.add(roomId);
               }
 
               // Match the guest by email within the hotel, else create one.
@@ -347,6 +378,11 @@ export async function reservationRoutes(app: FastifyInstance) {
                 `;
               }
 
+              const totalCents = row.rooms.reduce(
+                (sum, r) => sum + r.rateCents,
+                0,
+              );
+
               const [{ booking_seq }] = await tx`
                 update hotels set booking_seq = booking_seq + 1
                 where id = ${req.hotelId}
@@ -359,18 +395,20 @@ export async function reservationRoutes(app: FastifyInstance) {
                   (hotel_id, guest_id, total_amount_cents, source, channel,
                    external_reservation_id, created_by, booking_ref)
                 values
-                  (${req.hotelId}, ${guest!.id}, ${row.rateCents}, ${source},
-                   ${channel}, ${row.externalId ?? null}, ${req.userId}, ${bookingRef})
+                  (${req.hotelId}, ${guest!.id}, ${totalCents}, ${source},
+                   ${row.channel ?? channel}, ${row.externalId ?? null}, ${req.userId}, ${bookingRef})
                 returning id, booking_ref
               `;
 
-              await tx`
-                insert into reservation_rooms
-                  (reservation_id, room_id, rate_cents, check_in, check_out, status)
-                values
-                  (${reservation.id}, ${roomId}, ${row.rateCents},
-                   ${row.checkIn}, ${row.checkOut}, ${row.status})
-              `;
+              for (let j = 0; j < resolved.length; j++) {
+                await tx`
+                  insert into reservation_rooms
+                    (reservation_id, room_id, rate_cents, check_in, check_out, status)
+                  values
+                    (${reservation.id}, ${resolved[j]}, ${row.rooms[j].rateCents},
+                     ${row.checkIn}, ${row.checkOut}, ${row.status})
+                `;
+              }
 
               return { status: "imported", bookingRef: reservation.booking_ref };
             },

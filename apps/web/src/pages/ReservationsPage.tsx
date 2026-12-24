@@ -1,7 +1,8 @@
 import { useState } from "react";
 import { useNavigate, Link } from "react-router-dom";
-import { CalendarDays, Plus, Search } from "lucide-react";
+import { CalendarDays, Plus, Search, Upload } from "lucide-react";
 import { PageHeader } from "../components/Layout";
+import { useAuth } from "../lib/auth";
 import { StatusBadge } from "../components/StatusBadge";
 import { buttonVariants } from "../components/ui/button";
 import { Input } from "../components/ui/input";
@@ -59,6 +60,7 @@ function initials(first: string, last: string) {
 
 export function ReservationsPage() {
   const navigate = useNavigate();
+  const { user } = useAuth();
   const [status, setStatus] = useState("");
   const [query, setQuery] = useState("");
   const { data, isLoading, isError, error } = useReservations(
@@ -87,10 +89,22 @@ export function ReservationsPage() {
         title="Reservations"
         description="All bookings across your hotel"
         actions={
-          <Link to="/reservations/new" className={buttonVariants()}>
-            <Plus className="h-4 w-4" />
-            New reservation
-          </Link>
+          <>
+            {user?.role === "admin" && (
+              <Link
+                to="/reservations/import"
+                className={buttonVariants({ variant: "outline" })}
+              >
+                <Upload className="h-4 w-4" />
+                <span className="hidden sm:inline">Import</span>
+              </Link>
+            )}
+            <Link to="/reservations/new" className={buttonVariants()}>
+              <Plus className="h-4 w-4" />
+              <span className="hidden sm:inline">New reservation</span>
+              <span className="sm:hidden">New</span>
+            </Link>
+          </>
         }
       />
 

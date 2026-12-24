@@ -5,6 +5,7 @@ import { LoginPage } from "./pages/LoginPage";
 import { DashboardPage } from "./pages/DashboardPage";
 import { ReservationsPage } from "./pages/ReservationsPage";
 import { NewReservationPage } from "./pages/NewReservationPage";
+import { ImportReservationsPage } from "./pages/ImportReservationsPage";
 import { ReservationDetailPage } from "./pages/ReservationDetailPage";
 import { TimelinePage } from "./pages/TimelinePage";
 import { RoomsPage } from "./pages/RoomsPage";
@@ -24,6 +25,7 @@ export function App() {
           <Route path="/dashboard" element={<DashboardPage />} />
           <Route path="/reservations" element={<ReservationsPage />} />
           <Route path="/reservations/new" element={<NewReservationPage />} />
+          <Route path="/reservations/import" element={<ImportReservationsPage />} />
           <Route
             path="/reservations/:id"
             element={<ReservationDetailPage />}
