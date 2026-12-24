@@ -262,8 +262,37 @@ export interface DashboardData {
   departuresToday: number;
   revenueToday: { cents: number; currency: string };
   arrivingToday: DashboardArrival[];
+  departingToday: DashboardDeparture[];
+  roomBoard: DashboardRoomBoardItem[];
   recentStatusEvents: DashboardStatusEvent[];
   recentBookings: DashboardBooking[];
+}
+
+export interface DashboardDeparture {
+  reservation_id: string;
+  reservation_room_id: string;
+  booking_ref: string;
+  first_name: string;
+  last_name: string;
+  check_out: string;
+  status: ReservationRoomStatus;
+  room_number: string;
+  room_type_name: string;
+}
+
+// One room's state for the dashboard room board. `stay_status` (+ the dates)
+// is null when nothing covers today; the UI derives the display state from
+// these together with `housekeeping_status`.
+export interface DashboardRoomBoardItem {
+  room_id: string;
+  room_number: string;
+  floor: number | null;
+  room_type_name: string;
+  housekeeping_status: string;
+  stay_status: ReservationRoomStatus | null;
+  check_in: string | null;
+  check_out: string | null;
+  guest_last_name: string | null;
 }
 
 export type OccupancySpan = "day" | "week" | "month";

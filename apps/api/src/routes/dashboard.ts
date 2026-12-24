@@ -94,6 +94,61 @@ export async function dashboardRoutes(app: FastifyInstance) {
         order by g.last_name, g.first_name
       `;
 
+      // Mirror of arrivingToday for the departures rail — stays whose last
+      // night is today (check_out = today), excluding released rooms.
+      const departingToday = await tx`
+        select
+          r.id as reservation_id,
+          rr.id as reservation_room_id,
+          r.booking_ref,
+          g.first_name,
+          g.last_name,
+          rr.check_out,
+          rr.status,
+          rm.room_number,
+          rt.name as room_type_name
+        from reservation_rooms rr
+        join reservations r on r.id = rr.reservation_id
+        join guests g on g.id = r.guest_id
+        join rooms rm on rm.id = rr.room_id
+        join room_types rt on rt.id = rm.room_type_id
+        where rr.check_out = ${today}
+          and rr.status not in ('cancelled', 'no_show')
+        order by g.last_name, g.first_name
+      `;
+
+      // One row per room, with today's stay (if any) attached, for the room
+      // board. The lateral picks the stay covering today — including a same-day
+      // departure (check_out = today) — preferring the most recent check-in so a
+      // turnover shows the arriving guest. The client derives the display state
+      // (in-house / arriving / due-out / dirty / free) from these fields.
+      const roomBoard = await tx`
+        select
+          rm.id as room_id,
+          rm.room_number,
+          rm.floor,
+          rt.name as room_type_name,
+          rm.housekeeping_status,
+          s.status as stay_status,
+          to_char(s.check_in, 'YYYY-MM-DD') as check_in,
+          to_char(s.check_out, 'YYYY-MM-DD') as check_out,
+          s.last_name as guest_last_name
+        from rooms rm
+        join room_types rt on rt.id = rm.room_type_id
+        left join lateral (
+          select rr.status, rr.check_in, rr.check_out, g.last_name
+          from reservation_rooms rr
+          join reservations r on r.id = rr.reservation_id
+          join guests g on g.id = r.guest_id
+          where rr.room_id = rm.id
+            and rr.status not in ('cancelled', 'no_show')
+            and rr.check_in <= ${today} and rr.check_out >= ${today}
+          order by rr.check_in desc
+          limit 1
+        ) s on true
+        order by rt.name, rm.room_number
+      `;
+
       const recentStatusEvents = await tx`
         select
           rsh.created_at,
@@ -130,6 +185,8 @@ export async function dashboardRoutes(app: FastifyInstance) {
           currency: revenue.currency ?? "USD",
         },
         arrivingToday,
+        departingToday,
+        roomBoard,
         recentStatusEvents,
         recentBookings,
       };
