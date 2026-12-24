@@ -75,10 +75,17 @@ export default {
           from: { transform: "translateY(100%)" },
           to: { transform: "translateY(0)" },
         },
+        // Dashboard housekeeping bar — segments grow from the left on load.
+        "grow-x": {
+          from: { transform: "scaleX(0)" },
+          to: { transform: "scaleX(1)" },
+        },
       },
       animation: {
         "fade-in": "fade-in 0.25s ease-out",
+        "fade-up": "fade-in 0.5s cubic-bezier(0.2,0.7,0.3,1) both",
         "sheet-up": "sheet-up 0.3s cubic-bezier(0.32, 0.72, 0, 1)",
+        "grow-x": "grow-x 0.7s cubic-bezier(0.2,0.7,0.3,1) both",
       },
     },
   },

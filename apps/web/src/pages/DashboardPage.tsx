@@ -1,4 +1,10 @@
-import { useState, type ReactNode, type ComponentType } from "react";
+import {
+  useEffect,
+  useRef,
+  useState,
+  type ReactNode,
+  type ComponentType,
+} from "react";
 import { Link } from "react-router-dom";
 import {
   LogIn,
@@ -7,10 +13,6 @@ import {
   XCircle,
   UserX,
   CheckCircle2,
-  Gauge,
-  BedDouble,
-  DoorOpen,
-  DollarSign,
 } from "lucide-react";
 import { PageHeader } from "../components/Layout";
 import { GettingStarted } from "../components/GettingStarted";
@@ -19,17 +21,21 @@ import { Button } from "../components/ui/button";
 import { CenteredSpinner, Spinner } from "../components/ui/spinner";
 import { useDashboard, useOccupancy } from "../lib/dashboard";
 import { useUpdateRoomStatus } from "../lib/reservations";
+import { useUiPrefs } from "../lib/prefs";
 import { parseApiDate, toApiDate, formatMoney } from "../lib/format";
 import { cn } from "../lib/utils";
 import type {
   DashboardArrival,
+  DashboardDeparture,
   DashboardData,
+  DashboardRoomBoardItem,
   OccupancySpan,
   ReservationRoomStatus,
 } from "../types";
 
 const WEEKDAY = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
 const SPANS: OccupancySpan[] = ["day", "week", "month"];
+const today = () => toApiDate(new Date());
 
 function relativeTime(isoStr: string): string {
   const diff = Date.now() - new Date(isoStr).getTime();
@@ -43,154 +49,595 @@ function relativeTime(isoStr: string): string {
   return new Date(isoStr).toLocaleDateString();
 }
 
-function Panel({
+function initials(first: string, last: string) {
+  return ((first[0] ?? "") + (last[0] ?? "")).toUpperCase() || "–";
+}
+
+// Count a value up from 0 on mount / when the target changes — the small
+// dashboard flourish. Honours the user's reduce-motion preference (jumps
+// straight to the value) and cleans up its animation frame.
+function useCountUp(target: number, enabled: boolean): number {
+  const { reduceMotion } = useUiPrefs();
+  const [val, setVal] = useState(0);
+  const raf = useRef<number | undefined>(undefined);
+
+  useEffect(() => {
+    if (!enabled) return;
+    if (reduceMotion) {
+      setVal(target);
+      return;
+    }
+    const dur = 700;
+    const t0 = performance.now();
+    const tick = (t: number) => {
+      const k = Math.min(1, (t - t0) / dur);
+      const eased = 1 - Math.pow(1 - k, 3);
+      setVal(Math.round(target * eased));
+      if (k < 1) raf.current = requestAnimationFrame(tick);
+    };
+    raf.current = requestAnimationFrame(tick);
+    return () => {
+      if (raf.current) cancelAnimationFrame(raf.current);
+    };
+  }, [target, enabled, reduceMotion]);
+
+  return val;
+}
+
+function CountNum({
+  value,
+  loading,
+  format,
+}: {
+  value: number;
+  loading: boolean;
+  format?: (n: number) => string;
+}) {
+  const v = useCountUp(value, !loading);
+  if (loading) return <>–</>;
+  return <>{format ? format(v) : v}</>;
+}
+
+export function DashboardPage() {
+  const dash = useDashboard();
+  const data = dash.data;
+  const loading = dash.isLoading;
+
+  const rs = data?.roomStatus;
+  const occupied = rs?.occupied ?? 0;
+  const available = rs?.available ?? 0;
+  const total = rs?.total ?? 0;
+  const pct = total ? Math.round((100 * occupied) / total) : 0;
+  const arrivals = data?.arrivingToday ?? [];
+  const departures = data?.departingToday ?? [];
+  const revenue = data?.revenueToday;
+  const notCheckedIn = arrivals.filter((a) => a.status === "confirmed").length;
+  const stillInRoom = departures.filter((d) => d.status === "checked_in").length;
+
+  return (
+    <div className="flex flex-col gap-3">
+      <PageHeader
+        title="Dashboard"
+        description="Today at your hotel, at a glance."
+      />
+
+      <GettingStarted />
+
+      {/* KPI strip */}
+      <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 xl:grid-cols-5">
+        <KpiOccupancy pct={pct} occupied={occupied} total={total} loading={loading} />
+        <Kpi
+          label="Arrivals today"
+          value={<CountNum value={arrivals.length} loading={loading} />}
+          sub={notCheckedIn > 0 ? `${notCheckedIn} not yet checked in` : "all checked in"}
+          delay="0.05s"
+        />
+        <Kpi
+          label="Departures today"
+          value={<CountNum value={departures.length} loading={loading} />}
+          sub={stillInRoom > 0 ? `${stillInRoom} still in room` : "all departed"}
+          delay="0.10s"
+        />
+        <Kpi
+          label="In-house"
+          value={<CountNum value={occupied} loading={loading} />}
+          sub={`${available} room${available === 1 ? "" : "s"} free`}
+          delay="0.15s"
+        />
+        <Kpi
+          label="Revenue today"
+          value={
+            <CountNum
+              value={revenue?.cents ?? 0}
+              loading={loading}
+              format={(c) => formatMoney(c, revenue?.currency ?? "USD")}
+            />
+          }
+          sub="collected"
+          delay="0.20s"
+        />
+      </div>
+
+      {/* Main: room board + arrivals/departures rail */}
+      <div className="grid gap-3 lg:grid-cols-[minmax(0,1fr)_360px]">
+        <div className="flex flex-col gap-3">
+          <RoomBoard board={data?.roomBoard ?? []} loading={loading} />
+          <Housekeeping board={data?.roomBoard ?? []} loading={loading} />
+        </div>
+        <div className="flex flex-col gap-3">
+          <ArrivalsCard rows={arrivals} loading={loading} />
+          <DeparturesCard rows={departures} loading={loading} />
+        </div>
+      </div>
+
+      {/* Secondary: occupancy trend + activity feed */}
+      <div className="grid gap-3 lg:grid-cols-3">
+        <OccupancyCard />
+        <RecentActivityCard data={data} loading={loading} />
+      </div>
+    </div>
+  );
+}
+
+// ── KPI cards ────────────────────────────────────────────────────────
+function Card({
   className,
+  delay,
   children,
 }: {
   className?: string;
+  delay?: string;
   children: ReactNode;
 }) {
   return (
     <div
-      className={cn(
-        "rounded-3xl bg-card p-5 shadow-card",
-        className,
-      )}
+      className={cn("animate-fade-up rounded-3xl bg-card shadow-card", className)}
+      style={delay ? { animationDelay: delay } : undefined}
     >
       {children}
     </div>
   );
 }
 
-export function DashboardPage() {
-  const dash = useDashboard();
-  const rs = dash.data?.roomStatus;
-  const occupied = rs?.occupied ?? 0;
-  const available = rs?.available ?? 0;
-  const total = rs?.total ?? 0;
-  const pct = total ? Math.round((100 * occupied) / total) : 0;
-  const arrivals = dash.data?.arrivingToday.length ?? 0;
-  const departures = dash.data?.departuresToday ?? 0;
-  const revenue = dash.data?.revenueToday;
-  const loading = dash.isLoading;
-  const num = (n: number) => (loading ? "–" : String(n));
-
-  return (
-    <>
-      <PageHeader
-        title="Dashboard"
-        description="Welcome back — here's what's happening today."
-      />
-
-      <GettingStarted />
-
-      {/* KPI strip — today at a glance */}
-      <div className="grid animate-fade-in grid-cols-2 gap-3 sm:grid-cols-2 lg:grid-cols-3 2xl:grid-cols-6">
-        <Kpi
-          label="Occupancy"
-          value={loading ? "–" : `${pct}%`}
-          icon={<Gauge className="h-5 w-5" />}
-          tint="bg-primary text-primary-foreground"
-        />
-        <Kpi
-          label="In-house"
-          value={num(occupied)}
-          icon={<BedDouble className="h-5 w-5" />}
-          tint="bg-muted text-muted-foreground"
-        />
-        <Kpi
-          label="Available"
-          value={num(available)}
-          icon={<DoorOpen className="h-5 w-5" />}
-          tint="bg-muted text-muted-foreground"
-        />
-        <Kpi
-          label="Arrivals today"
-          value={num(arrivals)}
-          icon={<LogIn className="h-5 w-5" />}
-          tint="bg-muted text-muted-foreground"
-        />
-        <Kpi
-          label="Departures today"
-          value={num(departures)}
-          icon={<LogOut className="h-5 w-5" />}
-          tint="bg-muted text-muted-foreground"
-        />
-        <Kpi
-          label="Revenue today"
-          value={
-            loading || !revenue
-              ? "–"
-              : formatMoney(revenue.cents, revenue.currency)
-          }
-          icon={<DollarSign className="h-5 w-5" />}
-          tint="bg-muted text-muted-foreground"
-        />
-      </div>
-
-      <div className="grid gap-3 lg:grid-cols-3">
-        <OccupancyCard />
-        <RecentActivityCard data={dash.data} loading={dash.isLoading} />
-        <ArrivingTodayCard data={dash.data} loading={dash.isLoading} />
-      </div>
-    </>
-  );
-}
-
-// ── KPI stat card ────────────────────────────────────────────────────
 function Kpi({
   label,
   value,
-  icon,
-  tint,
+  sub,
+  delay,
 }: {
   label: string;
-  value: string;
-  icon: ReactNode;
-  tint: string;
+  value: ReactNode;
+  sub?: string;
+  delay?: string;
 }) {
   return (
-    <div className="flex items-center justify-between rounded-3xl bg-card p-5 shadow-card">
-      <div>
-        <div className="text-[0.8125rem] font-medium text-muted-foreground">
-          {label}
-        </div>
-        <div className="mt-1 text-[1.75rem] font-semibold leading-tight tabular-nums">
-          {value}
-        </div>
+    <Card delay={delay} className="p-4 sm:p-5">
+      <div className="text-[0.8125rem] font-medium text-muted-foreground">
+        {label}
       </div>
-      <span
-        className={cn(
-          "flex h-10 w-10 shrink-0 items-center justify-center rounded-xl",
-          tint,
-        )}
-      >
-        {icon}
-      </span>
-    </div>
+      <div className="mt-1.5 text-[1.75rem] font-semibold leading-none tabular-nums">
+        {value}
+      </div>
+      {sub && <div className="mt-2 text-xs text-muted-foreground">{sub}</div>}
+    </Card>
   );
 }
 
-// ── Occupancy statistics (bar chart) ─────────────────────────────────
+function KpiOccupancy({
+  pct,
+  occupied,
+  total,
+  loading,
+}: {
+  pct: number;
+  occupied: number;
+  total: number;
+  loading: boolean;
+}) {
+  const animated = useCountUp(pct, !loading);
+  return (
+    <Card className="relative overflow-hidden bg-blue-500 p-4 text-white sm:p-5">
+      <div className="text-[0.8125rem] font-medium text-white/75">Occupancy</div>
+      <div className="mt-1.5 text-[1.75rem] font-semibold leading-none tabular-nums">
+        {loading ? "–" : `${animated}%`}
+      </div>
+      <div className="mt-2 text-xs text-white/75">
+        {loading ? "\u00a0" : `${occupied} of ${total} rooms`}
+      </div>
+      <OccupancyRing pct={loading ? 0 : animated} />
+    </Card>
+  );
+}
+
+function OccupancyRing({ pct }: { pct: number }) {
+  return (
+    <svg
+      viewBox="0 0 36 36"
+      className="absolute right-4 top-4 h-11 w-11"
+      aria-hidden
+    >
+      <circle
+        cx="18"
+        cy="18"
+        r="15.9"
+        fill="none"
+        stroke="currentColor"
+        strokeOpacity="0.25"
+        strokeWidth="3.4"
+      />
+      <circle
+        cx="18"
+        cy="18"
+        r="15.9"
+        fill="none"
+        stroke="currentColor"
+        strokeWidth="3.4"
+        strokeLinecap="round"
+        strokeDasharray={`${pct} 100`}
+        transform="rotate(-90 18 18)"
+        style={{ transition: "stroke-dasharray 0.3s ease-out" }}
+      />
+    </svg>
+  );
+}
+
+// ── Room board ───────────────────────────────────────────────────────
+type BoardState = "in" | "arr" | "out" | "gone" | "dirty" | "free";
+
+const BOARD_STYLES: Record<
+  BoardState,
+  { label: string; chip: string; dot: string }
+> = {
+  in: { label: "In-house", chip: "bg-emerald-50 text-emerald-700", dot: "bg-emerald-500" },
+  arr: { label: "Arriving", chip: "bg-blue-50 text-blue-700", dot: "bg-blue-500" },
+  out: { label: "Due out", chip: "bg-amber-50 text-amber-700", dot: "bg-amber-500" },
+  gone: { label: "Checked out", chip: "bg-slate-100 text-slate-500", dot: "bg-slate-400" },
+  dirty: { label: "Dirty", chip: "bg-orange-50 text-orange-700 ring-1 ring-inset ring-orange-200", dot: "bg-orange-400" },
+  free: { label: "Free", chip: "bg-card text-muted-foreground ring-1 ring-inset ring-border", dot: "bg-slate-300" },
+};
+
+function boardState(r: DashboardRoomBoardItem, day: string): BoardState {
+  if (r.stay_status) {
+    if (r.stay_status === "checked_out") return "gone";
+    if (r.check_out === day) return "out";
+    if (r.check_in === day && r.stay_status !== "checked_in") return "arr";
+    return "in";
+  }
+  return r.housekeeping_status === "dirty" ? "dirty" : "free";
+}
+
+function RoomBoard({
+  board,
+  loading,
+}: {
+  board: DashboardRoomBoardItem[];
+  loading: boolean;
+}) {
+  const day = today();
+  // Preserve the server's room-type order while grouping.
+  const groups: { type: string; rooms: DashboardRoomBoardItem[] }[] = [];
+  for (const r of board) {
+    let g = groups.find((x) => x.type === r.room_type_name);
+    if (!g) {
+      g = { type: r.room_type_name, rooms: [] };
+      groups.push(g);
+    }
+    g.rooms.push(r);
+  }
+
+  const legend: BoardState[] = ["in", "arr", "out", "dirty", "free"];
+
+  return (
+    <Card delay="0.24s" className="p-4 sm:p-5">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <h2 className="text-base font-semibold">Room board · today</h2>
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground">
+          {legend.map((s) => (
+            <span key={s} className="inline-flex items-center gap-1.5">
+              <span className={cn("h-2 w-2 rounded-sm", BOARD_STYLES[s].dot)} />
+              {BOARD_STYLES[s].label}
+            </span>
+          ))}
+        </div>
+      </div>
+
+      {loading ? (
+        <div className="flex h-40 items-center justify-center">
+          <CenteredSpinner />
+        </div>
+      ) : groups.length === 0 ? (
+        <p className="py-10 text-center text-sm text-muted-foreground">
+          No rooms yet. Add rooms to see the board.
+        </p>
+      ) : (
+        <div className="mt-2 divide-y divide-border">
+          {groups.map((g) => (
+            <div
+              key={g.type}
+              className="grid grid-cols-1 gap-2 py-2.5 sm:grid-cols-[180px_1fr] sm:items-center sm:gap-3"
+            >
+              <div className="text-sm font-semibold">
+                {g.type}
+                <span className="ml-1 font-normal text-muted-foreground">
+                  · {g.rooms.length}
+                </span>
+              </div>
+              <div className="flex flex-wrap gap-1.5">
+                {g.rooms.map((r) => {
+                  const st = boardState(r, day);
+                  const sub =
+                    st === "free"
+                      ? "free"
+                      : st === "dirty"
+                        ? "clean"
+                        : (r.guest_last_name ?? "");
+                  return (
+                    <div
+                      key={r.room_id}
+                      title={`Room ${r.room_number} · ${BOARD_STYLES[st].label}`}
+                      className={cn(
+                        "min-w-[42px] rounded-lg px-2 py-1 text-center text-xs font-semibold transition-transform hover:-translate-y-px",
+                        BOARD_STYLES[st].chip,
+                      )}
+                    >
+                      {r.room_number}
+                      {sub && (
+                        <span className="mt-0.5 block truncate text-[10px] font-medium opacity-80">
+                          {sub}
+                        </span>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          ))}
+        </div>
+      )}
+    </Card>
+  );
+}
+
+// ── Housekeeping ─────────────────────────────────────────────────────
+const HK_META: { key: string; label: string; bar: string; dot: string }[] = [
+  { key: "clean", label: "Clean", bar: "bg-emerald-500", dot: "bg-emerald-500" },
+  { key: "dirty", label: "Dirty", bar: "bg-orange-400", dot: "bg-orange-400" },
+  { key: "in_progress", label: "In progress", bar: "bg-blue-500", dot: "bg-blue-500" },
+  { key: "inspected", label: "Inspected", bar: "bg-slate-400", dot: "bg-slate-400" },
+];
+
+function Housekeeping({
+  board,
+  loading,
+}: {
+  board: DashboardRoomBoardItem[];
+  loading: boolean;
+}) {
+  const counts: Record<string, number> = {
+    clean: 0,
+    dirty: 0,
+    in_progress: 0,
+    inspected: 0,
+  };
+  for (const r of board) {
+    if (r.housekeeping_status in counts) counts[r.housekeeping_status]++;
+  }
+  const total = board.length || 1;
+
+  return (
+    <Card delay="0.3s" className="p-4 sm:p-5">
+      <div className="flex items-center justify-between">
+        <h2 className="text-base font-semibold">Housekeeping</h2>
+        <span className="text-xs text-muted-foreground">{board.length} rooms</span>
+      </div>
+      {loading ? (
+        <div className="flex h-24 items-center justify-center">
+          <CenteredSpinner />
+        </div>
+      ) : (
+        <>
+          <div className="mt-3 flex h-3 overflow-hidden rounded-full bg-muted">
+            {HK_META.map((m) =>
+              counts[m.key] > 0 ? (
+                <div
+                  key={m.key}
+                  className={cn("h-full origin-left animate-grow-x", m.bar)}
+                  style={{ width: `${(100 * counts[m.key]) / total}%` }}
+                />
+              ) : null,
+            )}
+          </div>
+          <div className="mt-3 divide-y divide-border">
+            {HK_META.map((m) => (
+              <div key={m.key} className="flex items-center justify-between py-2 text-sm">
+                <span className="flex items-center gap-2 text-muted-foreground">
+                  <span className={cn("h-2 w-2 rounded-sm", m.dot)} />
+                  {m.label}
+                </span>
+                <span className="font-semibold tabular-nums">{counts[m.key]}</span>
+              </div>
+            ))}
+          </div>
+        </>
+      )}
+    </Card>
+  );
+}
+
+// ── Arrivals / Departures rail ───────────────────────────────────────
+function RailRow({
+  first,
+  last,
+  sub,
+  status,
+  action,
+}: {
+  first: string;
+  last: string;
+  sub: string;
+  status: ReservationRoomStatus;
+  action?: ReactNode;
+}) {
+  return (
+    <li className="flex items-center gap-3 py-2.5">
+      <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-blue-500/10 text-xs font-semibold text-blue-600">
+        {initials(first, last)}
+      </span>
+      <div className="min-w-0 flex-1">
+        <div className="truncate text-sm font-medium">
+          {first} {last}
+        </div>
+        <div className="truncate text-xs text-muted-foreground">{sub}</div>
+      </div>
+      {action ?? <StatusBadge status={status} />}
+    </li>
+  );
+}
+
+function ArrivalsCard({
+  rows,
+  loading,
+}: {
+  rows: DashboardArrival[];
+  loading: boolean;
+}) {
+  return (
+    <Card delay="0.24s" className="p-4 sm:p-5">
+      <div className="flex items-center justify-between">
+        <h2 className="text-base font-semibold">Arrivals today</h2>
+        <Link to="/reservations" className="text-sm font-medium text-blue-500 hover:underline">
+          {rows.length}
+        </Link>
+      </div>
+      {loading ? (
+        <div className="flex h-28 items-center justify-center">
+          <CenteredSpinner />
+        </div>
+      ) : rows.length === 0 ? (
+        <p className="py-6 text-center text-sm text-muted-foreground">
+          No arrivals today.
+        </p>
+      ) : (
+        <ul className="mt-1 divide-y divide-border">
+          {rows.map((r) => (
+            <ArrivalRow key={r.reservation_room_id} arrival={r} />
+          ))}
+        </ul>
+      )}
+    </Card>
+  );
+}
+
+function ArrivalRow({ arrival }: { arrival: DashboardArrival }) {
+  const mutation = useUpdateRoomStatus(arrival.reservation_id);
+  const canCheckIn = arrival.status === "confirmed";
+  return (
+    <RailRow
+      first={arrival.first_name}
+      last={arrival.last_name}
+      sub={`Room ${arrival.room_number} · ${arrival.room_type_name}`}
+      status={arrival.status}
+      action={
+        canCheckIn ? (
+          <Button
+            size="sm"
+            variant="outline"
+            disabled={mutation.isPending}
+            onClick={() =>
+              mutation.mutate({
+                roomId: arrival.reservation_room_id,
+                status: "checked_in",
+              })
+            }
+          >
+            {mutation.isPending && <Spinner />}
+            Check in
+          </Button>
+        ) : undefined
+      }
+    />
+  );
+}
+
+function DeparturesCard({
+  rows,
+  loading,
+}: {
+  rows: DashboardDeparture[];
+  loading: boolean;
+}) {
+  return (
+    <Card delay="0.3s" className="p-4 sm:p-5">
+      <div className="flex items-center justify-between">
+        <h2 className="text-base font-semibold">Departures today</h2>
+        <span className="text-sm font-medium text-muted-foreground">{rows.length}</span>
+      </div>
+      {loading ? (
+        <div className="flex h-28 items-center justify-center">
+          <CenteredSpinner />
+        </div>
+      ) : rows.length === 0 ? (
+        <p className="py-6 text-center text-sm text-muted-foreground">
+          No departures today.
+        </p>
+      ) : (
+        <ul className="mt-1 divide-y divide-border">
+          {rows.map((r) => (
+            <DepartureRow key={r.reservation_room_id} departure={r} />
+          ))}
+        </ul>
+      )}
+    </Card>
+  );
+}
+
+function DepartureRow({ departure }: { departure: DashboardDeparture }) {
+  const mutation = useUpdateRoomStatus(departure.reservation_id);
+  const canCheckOut = departure.status === "checked_in";
+  return (
+    <RailRow
+      first={departure.first_name}
+      last={departure.last_name}
+      sub={`Room ${departure.room_number} · ${departure.room_type_name}`}
+      status={departure.status}
+      action={
+        canCheckOut ? (
+          <Button
+            size="sm"
+            variant="outline"
+            disabled={mutation.isPending}
+            onClick={() =>
+              mutation.mutate({
+                roomId: departure.reservation_room_id,
+                status: "checked_out",
+              })
+            }
+          >
+            {mutation.isPending && <Spinner />}
+            Check out
+          </Button>
+        ) : undefined
+      }
+    />
+  );
+}
+
+// ── Occupancy statistics (bar chart) — preserved ─────────────────────
 function OccupancyCard() {
   const [span, setSpan] = useState<OccupancySpan>("week");
   const occ = useOccupancy(span);
   const total = occ.data?.total ?? 0;
   const series = occ.data?.series ?? [];
   const isMonth = span === "month";
-  // Only the single-bar "day" view needs a width cap; week/month bars fill
-  // their columns so they read as a proper chart rather than thin slivers.
   const singleBar = series.length <= 1;
-  const todayStr = toApiDate(new Date());
+  const todayStr = today();
 
   return (
-    <Panel className="lg:col-span-2">
+    <Card delay="0.34s" className="p-5 lg:col-span-2">
       <div className="flex items-start justify-between gap-4">
         <div>
-          <h2 className="text-lg font-semibold">Occupancy Statistics</h2>
-          <p className="text-sm text-muted-foreground">
-            Rooms occupied per day
-          </p>
+          <h2 className="text-base font-semibold">Occupancy</h2>
+          <p className="text-sm text-muted-foreground">Rooms occupied per day</p>
         </div>
         <div className="flex rounded-lg bg-muted p-0.5 text-sm">
           {SPANS.map((s) => (
@@ -220,17 +667,12 @@ function OccupancyCard() {
             const pct = total
               ? Math.min(100, Math.round((100 * p.occupied) / total))
               : 0;
-            // Give any non-zero day a visible minimum so a low-occupancy
-            // bar still reads as a bar rather than an empty column.
             const barHeight = p.occupied > 0 ? Math.max(pct, 6) : 0;
             const d = parseApiDate(p.date);
             const isToday = p.date === todayStr;
             const label = isMonth ? String(d.getDate()) : WEEKDAY[d.getDay()];
             return (
-              <div
-                key={p.date}
-                className="flex flex-1 flex-col items-center gap-1.5"
-              >
+              <div key={p.date} className="flex flex-1 flex-col items-center gap-1.5">
                 <span className="h-4 text-[11px] font-medium tabular-nums text-muted-foreground">
                   {p.occupied > 0 ? p.occupied : ""}
                 </span>
@@ -252,9 +694,7 @@ function OccupancyCard() {
                 <span
                   className={cn(
                     "h-3 text-[11px]",
-                    isToday
-                      ? "font-semibold text-foreground"
-                      : "text-muted-foreground",
+                    isToday ? "font-semibold text-foreground" : "text-muted-foreground",
                   )}
                 >
                   {isMonth ? (d.getDate() % 5 === 0 || isToday ? label : "") : label}
@@ -264,159 +704,11 @@ function OccupancyCard() {
           })}
         </div>
       )}
-    </Panel>
+    </Card>
   );
 }
 
-// ── Arriving today ───────────────────────────────────────────────────
-function ArrivingTodayCard({
-  data,
-  loading,
-}: {
-  data?: DashboardData;
-  loading: boolean;
-}) {
-  const rows = (data?.arrivingToday ?? []).slice(0, 6);
-
-  return (
-    <Panel className="lg:col-span-3">
-      <div className="flex items-center justify-between">
-        <h2 className="text-lg font-semibold">Arriving Today</h2>
-        <Link
-          to="/reservations"
-          className="text-sm font-medium text-blue-500 hover:underline"
-        >
-          View all
-        </Link>
-      </div>
-
-      {loading ? (
-        <div className="flex h-40 items-center justify-center">
-          <CenteredSpinner />
-        </div>
-      ) : rows.length === 0 ? (
-        <p className="mt-8 text-center text-sm text-muted-foreground">
-          No arrivals scheduled for today.
-        </p>
-      ) : (
-        <>
-          {/* Mobile: stacked rows so the four columns don't clip on a phone. */}
-          <ul className="mt-2 divide-y divide-border sm:hidden">
-            {rows.map((r) => (
-              <ArrivalCard
-                key={`${r.reservation_id}-${r.room_number}`}
-                arrival={r}
-              />
-            ))}
-          </ul>
-
-          {/* Desktop: compact table. */}
-          <div className="mt-2 hidden overflow-x-auto sm:block">
-            <table className="w-full text-sm">
-              <thead>
-                <tr className="text-left text-xs text-muted-foreground">
-                  <th className="py-2 font-medium">Guest</th>
-                  <th className="py-2 font-medium">Room</th>
-                  <th className="py-2 font-medium">Type</th>
-                  <th className="py-2 font-medium">Status</th>
-                </tr>
-              </thead>
-              <tbody>
-                {rows.map((r) => (
-                  <ArrivalRow
-                    key={`${r.reservation_id}-${r.room_number}`}
-                    arrival={r}
-                  />
-                ))}
-              </tbody>
-            </table>
-          </div>
-        </>
-      )}
-    </Panel>
-  );
-}
-
-function ArrivalRow({ arrival }: { arrival: DashboardArrival }) {
-  const mutation = useUpdateRoomStatus(arrival.reservation_id);
-  const canCheckIn = arrival.status === "confirmed";
-
-  return (
-    <tr className="border-t border-border">
-      <td className="py-2.5">
-        <div className="font-medium">
-          {arrival.first_name} {arrival.last_name}
-        </div>
-        <div className="font-mono text-xs text-muted-foreground">
-          {arrival.booking_ref}
-        </div>
-      </td>
-      <td className="py-2.5">{arrival.room_number}</td>
-      <td className="py-2.5 text-muted-foreground">{arrival.room_type_name}</td>
-      <td className="py-2.5">
-        <div className="flex items-center justify-between gap-3">
-          <StatusBadge status={arrival.status} />
-          {canCheckIn && (
-            <Button
-              size="sm"
-              variant="outline"
-              disabled={mutation.isPending}
-              onClick={() =>
-                mutation.mutate({
-                  roomId: arrival.reservation_room_id,
-                  status: "checked_in",
-                })
-              }
-            >
-              {mutation.isPending && <Spinner />}
-              Check in
-            </Button>
-          )}
-        </div>
-      </td>
-    </tr>
-  );
-}
-
-function ArrivalCard({ arrival }: { arrival: DashboardArrival }) {
-  const mutation = useUpdateRoomStatus(arrival.reservation_id);
-  const canCheckIn = arrival.status === "confirmed";
-
-  return (
-    <li className="flex items-center gap-3 py-3">
-      <div className="min-w-0 flex-1">
-        <div className="truncate font-medium">
-          {arrival.first_name} {arrival.last_name}
-        </div>
-        <div className="mt-0.5 truncate text-xs text-muted-foreground">
-          Room {arrival.room_number} · {arrival.room_type_name}
-        </div>
-        <div className="mt-1.5">
-          <StatusBadge status={arrival.status} />
-        </div>
-      </div>
-      {canCheckIn && (
-        <Button
-          size="sm"
-          variant="outline"
-          className="shrink-0"
-          disabled={mutation.isPending}
-          onClick={() =>
-            mutation.mutate({
-              roomId: arrival.reservation_room_id,
-              status: "checked_in",
-            })
-          }
-        >
-          {mutation.isPending && <Spinner />}
-          Check in
-        </Button>
-      )}
-    </li>
-  );
-}
-
-// ── Recent activity ──────────────────────────────────────────────────
+// ── Recent activity — preserved ──────────────────────────────────────
 interface Activity {
   key: string;
   at: string;
@@ -479,10 +771,9 @@ function RecentActivityCard({
   loading: boolean;
 }) {
   const items = buildActivity(data);
-
   return (
-    <Panel>
-      <h2 className="text-lg font-semibold">Recent Activity</h2>
+    <Card delay="0.4s" className="p-5">
+      <h2 className="text-base font-semibold">Recent activity</h2>
       {loading ? (
         <div className="flex h-40 items-center justify-center">
           <CenteredSpinner />
@@ -505,9 +796,7 @@ function RecentActivityCard({
                 </span>
                 <div className="min-w-0">
                   <p className="text-sm font-medium">{it.title}</p>
-                  <p className="truncate text-xs text-muted-foreground">
-                    {it.detail}
-                  </p>
+                  <p className="truncate text-xs text-muted-foreground">{it.detail}</p>
                   <p className="mt-0.5 text-xs text-muted-foreground/70">
                     {relativeTime(it.at)}
                   </p>
@@ -517,6 +806,6 @@ function RecentActivityCard({
           })}
         </ul>
       )}
-    </Panel>
+    </Card>
   );
 }

@@ -109,7 +109,7 @@ export function Layout() {
   return (
     // Everything floats as cards on a single soft-gray canvas. 100dvh (not vh)
     // so the shell tracks the mobile URL bar instead of overflowing under it.
-    <div className="flex h-[100dvh] bg-[#f4f4f4]">
+    <div className="flex h-[100dvh] bg-[#f1f3f6]">
       {/* Backdrop for the mobile drawer. */}
       {mobileOpen && (
         <div
@@ -121,7 +121,7 @@ export function Layout() {
 
       <aside
         className={cn(
-          "flex shrink-0 flex-col overflow-hidden bg-[#f4f4f4] pt-[env(safe-area-inset-top)]",
+          "flex shrink-0 flex-col overflow-hidden bg-[#f1f3f6] pt-[env(safe-area-inset-top)]",
           // Mobile: fixed off-canvas drawer that slides in.
           "fixed inset-y-0 left-0 z-50 w-[17rem] max-w-[84vw] shadow-2xl transition-transform duration-300 ease-in-out",
           mobileOpen ? "translate-x-0" : "-translate-x-full",
