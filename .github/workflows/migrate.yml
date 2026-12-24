@@ -25,7 +25,11 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - name: Apply migrations
         env:
-          MIGRATE_DATABASE_URL: ${{ secrets.MIGRATE_DATABASE_URL }}
+          # Pass the connection string through the environment (migrate.ts reads
+          # DATABASE_URL), not as a CLI argument: package managers echo the
+          # resolved command — arguments included — into the build log, while
+          # environment values are not echoed there.
+          DATABASE_URL: ${{ secrets.MIGRATE_DATABASE_URL }}
           # Optional: when this secret is set, the migrate script also resets
           # app_user's password to it (alter role app_user password ...). Use it
           # to resync app_user with the API's PGPASSWORD. Leave it unset for a
@@ -34,4 +38,4 @@ jobs:
           # Optional: when set, flags that user as is_platform_owner (admin-app
           # access). Sign the account up first; a non-existent email is a no-op.
           PLATFORM_OWNER_EMAIL: ${{ secrets.PLATFORM_OWNER_EMAIL }}
-        run: pnpm --filter @alojaneo/db migrate "$MIGRATE_DATABASE_URL"
+        run: pnpm --filter @alojaneo/db migrate
