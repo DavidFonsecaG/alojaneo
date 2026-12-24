@@ -18,11 +18,10 @@ import postgres from "postgres";
 //   pnpm --filter @alojaneo/db migrate                         # PG* env vars (local)
 //
 // In CI or anywhere the output is logged/shared, pass the connection string via
-// DATABASE_URL (env), NOT as the CLI argument: the package manager echoes the
-// resolved command with its arguments into the log, which leaks the password in
-// plaintext. This script never prints the raw connection string itself (it logs
-// only a redacted host/db summary), so the env form keeps the password out of
-// logs entirely.
+// DATABASE_URL (env) rather than as the CLI argument: package managers echo the
+// resolved command and its arguments into the log, while environment values are
+// not echoed. This script logs only a redacted host/db summary, never the raw
+// connection string.
 //
 // Run as the database OWNER (it needs to create roles/tables), not app_user.
 //   --list                  print the migrations in order and exit (no connection)

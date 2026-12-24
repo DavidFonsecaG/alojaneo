@@ -26,11 +26,9 @@ jobs:
       - name: Apply migrations
         env:
           # Pass the connection string through the environment (migrate.ts reads
-          # DATABASE_URL), NOT as a CLI argument. The package manager echoes the
-          # resolved command — including its arguments — into the build log, so a
-          # URL passed as an argument leaks its password in plaintext (GitHub's
-          # secret masking misses it because the echoed form is escaped). Env
-          # vars are never echoed into the command line.
+          # DATABASE_URL), not as a CLI argument: package managers echo the
+          # resolved command — arguments included — into the build log, while
+          # environment values are not echoed there.
           DATABASE_URL: ${{ secrets.MIGRATE_DATABASE_URL }}
           # Optional: when this secret is set, the migrate script also resets
           # app_user's password to it (alter role app_user password ...). Use it
