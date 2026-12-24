@@ -17,6 +17,13 @@ import postgres from "postgres";
 //   DATABASE_URL=... pnpm --filter @alojaneo/db migrate
 //   pnpm --filter @alojaneo/db migrate                         # PG* env vars (local)
 //
+// In CI or anywhere the output is logged/shared, pass the connection string via
+// DATABASE_URL (env), NOT as the CLI argument: the package manager echoes the
+// resolved command with its arguments into the log, which leaks the password in
+// plaintext. This script never prints the raw connection string itself (it logs
+// only a redacted host/db summary), so the env form keeps the password out of
+// logs entirely.
+//
 // Run as the database OWNER (it needs to create roles/tables), not app_user.
 //   --list                  print the migrations in order and exit (no connection)
 //   APP_USER_PASSWORD=...    after migrating, set app_user's password (production)
@@ -49,6 +56,22 @@ function sslForUrl(url: string): "require" | undefined {
     return "require";
   }
 }
+// A safe, password-free description of where we're connecting, for logging.
+// Never include the userinfo (user:password) part of a connection string.
+function describeTarget(url: string | undefined): string {
+  if (!url) {
+    return `${process.env.PGHOST ?? "localhost"}:${process.env.PGPORT ?? 5432}/${
+      process.env.PGDATABASE ?? "hotel_dev"
+    }`;
+  }
+  try {
+    const u = new URL(url);
+    return `${u.hostname}${u.port ? `:${u.port}` : ""}${u.pathname}`;
+  } catch {
+    return "(unparseable connection string)";
+  }
+}
+
 const sql = connArg
   ? postgres(connArg, { max: 1, ssl: sslForUrl(connArg), onnotice: () => {} })
   : postgres({
@@ -63,6 +86,7 @@ const sql = connArg
     });
 
 async function main() {
+  console.log(`Migrating ${describeTarget(connArg)}`);
   await sql`create table if not exists _migrations (
     id text primary key,
     applied_at timestamptz not null default now()
