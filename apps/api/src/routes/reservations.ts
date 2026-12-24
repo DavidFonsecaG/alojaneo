@@ -473,7 +473,29 @@ export async function reservationRoutes(app: FastifyInstance) {
         (acc, cond) => tx`${acc} and ${cond}`,
       );
 
+      // Summarise every booking's rooms in a single grouped pass instead of
+      // firing a fistful of correlated subqueries per row. The old shape ran
+      // room_count, min(check_in), max(check_out) and four more count(*)
+      // subqueries for the status rollup — for EVERY reservation — so its
+      // cost grew with reservations × reservation_rooms and the list took
+      // seconds at real volume. room_agg scans reservation_rooms once,
+      // grouping by reservation_id (indexed in migration 0018), and computes
+      // all of it with conditional aggregates. RLS is unchanged: the CTE
+      // reads reservation_rooms under the same tenant policy, so it only ever
+      // aggregates rooms whose reservation is visible to this hotel.
       return tx`
+        with room_agg as (
+          select
+            rr.reservation_id,
+            count(*)::int as room_count,
+            min(rr.check_in) as check_in,
+            max(rr.check_out) as check_out,
+            count(*) filter (where rr.status = 'checked_in') as checked_in_count,
+            count(*) filter (where rr.status = 'cancelled') as cancelled_count,
+            count(*) filter (where rr.status = 'checked_out') as checked_out_count
+          from reservation_rooms rr
+          group by rr.reservation_id
+        )
         select
           r.id,
           r.booking_ref,
@@ -484,21 +506,20 @@ export async function reservationRoutes(app: FastifyInstance) {
           r.created_at,
           g.first_name as guest_first_name,
           g.last_name as guest_last_name,
-          (select count(*)::int from reservation_rooms rr where rr.reservation_id = r.id) as room_count,
-          (select min(rr.check_in) from reservation_rooms rr where rr.reservation_id = r.id) as check_in,
-          (select max(rr.check_out) from reservation_rooms rr where rr.reservation_id = r.id) as check_out,
+          coalesce(agg.room_count, 0) as room_count,
+          agg.check_in,
+          agg.check_out,
           case
-            when exists (select 1 from reservation_rooms rr where rr.reservation_id = r.id and rr.status = 'checked_in') then 'active'
-            when (select count(*) from reservation_rooms rr where rr.reservation_id = r.id) =
-                 (select count(*) from reservation_rooms rr where rr.reservation_id = r.id and rr.status = 'cancelled') then 'cancelled'
-            when (select count(*) from reservation_rooms rr where rr.reservation_id = r.id) =
-                 (select count(*) from reservation_rooms rr where rr.reservation_id = r.id and rr.status = 'checked_out') then 'checked_out'
+            when coalesce(agg.checked_in_count, 0) > 0 then 'active'
+            when agg.room_count is not null and agg.room_count = agg.cancelled_count then 'cancelled'
+            when agg.room_count is not null and agg.room_count = agg.checked_out_count then 'checked_out'
             else 'confirmed'
           end as status
         from reservations r
         join guests g on g.id = r.guest_id
+        left join room_agg agg on agg.reservation_id = r.id
         where ${where}
-        order by (select min(rr.check_in) from reservation_rooms rr where rr.reservation_id = r.id) desc
+        order by agg.check_in desc
       `;
     });
   });
