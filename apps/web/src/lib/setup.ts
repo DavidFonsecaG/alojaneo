@@ -219,7 +219,7 @@ export function useUpdateRoomType() {
   return useInvalidatingMutation(
     ({ id, ...input }: RoomTypeInput & { id: string }) =>
       api.put<RoomType>(`/room-types/${id}`, input),
-    [["room-types"]],
+    [["room-types"], ["rooms"], ["dashboard"]],
   );
 }
 
@@ -266,7 +266,7 @@ export interface RoomInput {
 export function useCreateRoom() {
   return useInvalidatingMutation(
     (input: RoomInput) => api.post<Room>("/rooms", input),
-    [["rooms"]],
+    [["rooms"], ["dashboard"]],
   );
 }
 
@@ -274,14 +274,14 @@ export function useUpdateRoom() {
   return useInvalidatingMutation(
     ({ id, ...input }: RoomInput & { id: string }) =>
       api.patch<Room>(`/rooms/${id}`, input),
-    [["rooms"]],
+    [["rooms"], ["dashboard"]],
   );
 }
 
 export function useDeleteRoom() {
   return useInvalidatingMutation(
     (id: string) => api.del<void>(`/rooms/${id}`),
-    [["rooms"]],
+    [["rooms"], ["dashboard"]],
   );
 }
 

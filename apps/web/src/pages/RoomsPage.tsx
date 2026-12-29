@@ -1,28 +1,50 @@
-import { useMemo, useState, type ChangeEvent, type FormEvent } from "react";
-import { Link } from "react-router-dom";
+import {
+  useMemo,
+  useRef,
+  useState,
+  type ChangeEvent,
+  type FormEvent,
+} from "react";
+import { Link, useSearchParams } from "react-router-dom";
 import {
   Plus,
   Pencil,
   Search,
   ChevronDown,
-  Building2,
-  Users,
-  CheckCircle2,
-  Sparkles,
-  Wrench,
   BedDouble,
   Trash2,
   ImagePlus,
+  Settings,
   X,
 } from "lucide-react";
 import { PageHeader } from "../components/Layout";
-import { Button } from "../components/ui/button";
+import {
+  ActionError,
+  RoomDialog,
+  isArriving,
+  isBlocked,
+  isDueOut,
+  isExpected,
+  isFree,
+  needsCleaning,
+  nextCleaningStep,
+  occupantOf,
+} from "../components/RoomBoard";
+import { Button, buttonVariants } from "../components/ui/button";
 import { Input, Select } from "../components/ui/input";
 import { Dialog, ConfirmDialog } from "../components/ui/dialog";
 import { Field, Checkbox } from "../components/ui/field";
-import { ErrorBox, EmptyBox } from "../components/States";
+import {
+  EmptyBox,
+  ErrorBox,
+  LoadError,
+  StaleNotice,
+} from "../components/States";
 import { CenteredSpinner, Spinner } from "../components/ui/spinner";
 import { AMENITIES } from "../lib/amenities";
+import { useAuth } from "../lib/auth";
+import { useDashboard } from "../lib/dashboard";
+import { can } from "../lib/permissions";
 import {
   useRooms,
   useRoomTypes,
@@ -35,436 +57,656 @@ import {
   useAddRoomTypePhoto,
   useDeleteRoomTypePhoto,
   useUpdateHousekeeping,
-  type HousekeepingStatus,
 } from "../lib/setup";
-import { useTimeline, useUpdateRoomStatus } from "../lib/reservations";
-import { parseApiDate, toApiDate } from "../lib/format";
+import { useUpdateRoomStatus } from "../lib/reservations";
+import { formatDateShort, nights, toApiDate } from "../lib/format";
 import { cn } from "../lib/utils";
 import { ApiError } from "../lib/api";
-import type { Room, RoomType, TimelineStay } from "../types";
+import type {
+  DashboardRoomBoardItem as BoardRoom,
+  Room,
+  RoomType,
+} from "../types";
 
 const ROOM_STATUSES = ["available", "maintenance", "out_of_order"];
 
-// ── Derived per-room state ───────────────────────────────────────────
-// The rooms endpoint knows operational + housekeeping status; who's actually
-// in the room today comes from the timeline (a stay overlapping today). We fold
-// the two into one "tile state" that drives the colour and footer of each tile.
-type TileState = "occupied" | "ready" | "dirty" | "maintenance";
+// ── Views ────────────────────────────────────────────────────────────
+type View = "all" | "free" | "arriving" | "in-house" | "due-out" | "clean" | "blocked";
 
-const STATE_META: Record<
-  TileState,
-  { label: string; dot: string; tile: string }
-> = {
-  occupied: { label: "Occupied", dot: "bg-sky-500", tile: "bg-sky-50" },
-  ready: { label: "Ready", dot: "bg-emerald-500", tile: "bg-card" },
-  dirty: { label: "Dirty", dot: "bg-amber-500", tile: "bg-card" },
-  maintenance: { label: "Maintenance", dot: "bg-slate-400", tile: "bg-card" },
-};
-
-function midnightToday(): Date {
-  const d = new Date();
-  d.setHours(0, 0, 0, 0);
-  return d;
-}
-
-function tileStateFor(room: Room, stay: TimelineStay | undefined): TileState {
-  if (room.status !== "available") return "maintenance";
-  if (stay) return "occupied";
-  if (
-    room.housekeeping_status === "dirty" ||
-    room.housekeeping_status === "in_progress"
-  )
-    return "dirty";
-  return "ready";
-}
-
-const shortDate = (iso: string) =>
-  parseApiDate(iso).toLocaleDateString("en-US", {
-    month: "short",
-    day: "numeric",
-  });
-
-const FILTERS: { key: TileState | "all"; label: string; dot?: string }[] = [
-  { key: "all", label: "All rooms" },
-  { key: "ready", label: "Ready", dot: "bg-emerald-500" },
-  { key: "occupied", label: "Occupied", dot: "bg-sky-500" },
-  { key: "dirty", label: "Dirty", dot: "bg-amber-500" },
-  { key: "maintenance", label: "Maintenance", dot: "bg-slate-400" },
+const VIEWS: {
+  key: View;
+  label: string;
+  empty: string;
+  match: (r: BoardRoom, day: string) => boolean;
+}[] = [
+  { key: "all", label: "All", empty: "No rooms yet", match: () => true },
+  { key: "free", label: "Free", empty: "No free rooms tonight", match: isFree },
+  { key: "arriving", label: "Arriving", empty: "Nobody left to check in", match: isExpected },
+  {
+    key: "in-house",
+    label: "In-house",
+    empty: "Nobody is checked in",
+    match: (r) => occupantOf(r) !== null,
+  },
+  { key: "due-out", label: "Due out", empty: "Nobody is due out", match: isDueOut },
+  { key: "clean", label: "To clean", empty: "Every room is clean", match: needsCleaning },
+  {
+    key: "blocked",
+    label: "Out of service",
+    empty: "Every room is in service",
+    match: isBlocked,
+  },
 ];
 
+type Grouping = "type" | "floor";
+const GROUPING_KEY = "alojaneo.rooms.grouping";
+
+function readGrouping(): Grouping {
+  try {
+    return localStorage.getItem(GROUPING_KEY) === "floor" ? "floor" : "type";
+  } catch {
+    return "type";
+  }
+}
+
+const fullName = (first: string | null | undefined, last: string | null) =>
+  [first, last].filter(Boolean).join(" ") || "Guest";
+
+const plural = (n: number, one: string) => `${n} ${one}${n === 1 ? "" : "s"}`;
+
+function matchesSearch(r: BoardRoom, q: string): boolean {
+  if (!q) return true;
+  return (
+    r.room_number.toLowerCase().startsWith(q) ||
+    r.room_type_name.toLowerCase().includes(q) ||
+    (occupantOf(r) !== null &&
+      fullName(r.occupant_first_name, occupantOf(r)).toLowerCase().includes(q)) ||
+    (r.stay_status === "confirmed" &&
+      fullName(r.guest_first_name, r.guest_last_name).toLowerCase().includes(q))
+  );
+}
+
+// Shared by the column headings and the rows so they stay aligned.
+const COLUMNS =
+  "xl:grid-cols-[10rem_minmax(0,1.4fr)_minmax(0,1fr)_9rem_7.5rem] xl:gap-x-5";
+
 export function RoomsPage() {
-  const rooms = useRooms();
+  const auth = useAuth();
+  const isAdmin = auth.user?.role === "admin";
+  const day = toApiDate(new Date());
+
+  // The same data as the dashboard's board, so the two always agree.
+  const dashboard = useDashboard();
+  const board = dashboard.data?.roomBoard;
   const roomTypes = useRoomTypes();
 
-  // Stays overlapping today → current occupant per room.
-  const today = midnightToday();
-  const from = toApiDate(today);
-  const to = toApiDate(new Date(today.getTime() + 86_400_000));
-  const timeline = useTimeline(from, to);
-  const stayByRoom = useMemo(() => {
-    const m = new Map<string, TimelineStay>();
-    for (const s of timeline.data ?? []) {
-      // Keep a checked-in stay over a merely-confirmed one for the same room.
-      const prev = m.get(s.room_id);
-      if (!prev || s.status === "checked_in") m.set(s.room_id, s);
+  // View and search live in the URL so a refresh or the back button keeps them.
+  const [params, setParams] = useSearchParams();
+  const view = VIEWS.find((v) => v.key === params.get("view")) ?? VIEWS[0];
+  const query = params.get("q") ?? "";
+  const viewBeforeSearch = useRef<View>("all");
+
+  const [grouping, setGrouping] = useState<Grouping>(readGrouping);
+  const [collapsed, setCollapsed] = useState<Set<string>>(() => new Set());
+  const [openId, setOpenId] = useState<string | null>(null);
+
+  function show(next: { view: View; q: string }) {
+    const p = new URLSearchParams();
+    if (next.view !== "all") p.set("view", next.view);
+    if (next.q) p.set("q", next.q);
+    setParams(p, { replace: true });
+  }
+  // A search looks through every room, and clearing it goes back.
+  function search(q: string) {
+    if (q && !query) {
+      viewBeforeSearch.current = view.key;
+      show({ view: "all", q });
+    } else if (!q && query) {
+      show({ view: view.key === "all" ? viewBeforeSearch.current : view.key, q });
+    } else {
+      show({ view: view.key, q });
     }
-    return m;
-  }, [timeline.data]);
-
-  // The room whose operations panel is open.
-  const [acting, setActing] = useState<{
-    room: Room;
-    stay: TimelineStay | undefined;
-    state: TileState;
-  } | null>(null);
-
-  const [query, setQuery] = useState("");
-  const [filter, setFilter] = useState<TileState | "all">("all");
-  const [collapsedFloors, setCollapsedFloors] = useState<Set<string>>(
-    () => new Set(),
-  );
-  const toggleFloor = (floor: string) =>
-    setCollapsedFloors((prev) => {
+  }
+  function changeGrouping(g: Grouping) {
+    setGrouping(g);
+    try {
+      localStorage.setItem(GROUPING_KEY, g);
+    } catch {
+      /* ignore */
+    }
+  }
+  function toggleGroup(label: string) {
+    setCollapsed((prev) => {
       const next = new Set(prev);
-      if (next.has(floor)) next.delete(floor);
-      else next.add(floor);
+      if (!next.delete(label)) next.add(label);
       return next;
     });
+  }
 
-  const types = roomTypes.data ?? [];
-  const hasTypes = types.length > 0;
+  const q = query.trim().toLowerCase();
+  const found = useMemo(
+    () => (board ?? []).filter((r) => matchesSearch(r, q)),
+    [board, q],
+  );
+  const rows = found.filter((r) => view.match(r, day));
 
-  // Every room, decorated with its current stay + derived tile state.
-  const decorated = useMemo(() => {
-    return (rooms.data ?? []).map((room) => {
-      const stay = stayByRoom.get(room.id);
-      return { room, stay, state: tileStateFor(room, stay) };
-    });
-  }, [rooms.data, stayByRoom]);
-
-  const counts = useMemo(() => {
-    const c = { total: decorated.length, occupied: 0, ready: 0, dirty: 0 };
-    for (const d of decorated) {
-      if (d.state === "occupied") c.occupied++;
-      else if (d.state === "ready") c.ready++;
-      else if (d.state === "dirty") c.dirty++;
+  const groups = useMemo(() => {
+    const m = new Map<string, { floor: number | null; rooms: BoardRoom[] }>();
+    for (const r of rows) {
+      const label =
+        grouping === "type"
+          ? r.room_type_name
+          : r.floor != null
+            ? `Floor ${r.floor}`
+            : "No floor";
+      const g = m.get(label);
+      if (g) g.rooms.push(r);
+      else m.set(label, { floor: r.floor, rooms: [r] });
     }
-    return c;
-  }, [decorated]);
-
-  const visible = useMemo(() => {
-    const q = query.trim().toLowerCase();
-    return decorated.filter(({ room, stay, state }) => {
-      if (filter !== "all" && state !== filter) return false;
-      if (!q) return true;
-      const guest = stay
-        ? `${stay.guest_first_name} ${stay.guest_last_name}`.toLowerCase()
-        : "";
-      return room.room_number.toLowerCase().includes(q) || guest.includes(q);
-    });
-  }, [decorated, filter, query]);
-
-  // Group the visible rooms by floor so the board reads like a property —
-  // numeric floors ascending, unassigned last.
-  const byFloor = useMemo(() => {
-    const groups = new Map<string, typeof visible>();
-    for (const item of visible) {
-      const key = item.room.floor != null ? String(item.room.floor) : "—";
-      const arr = groups.get(key);
-      if (arr) arr.push(item);
-      else groups.set(key, [item]);
+    const list = [...m].map(([label, g]) => ({ label, ...g }));
+    list.sort((a, b) =>
+      grouping === "floor"
+        ? (a.floor ?? Infinity) - (b.floor ?? Infinity)
+        : a.label.localeCompare(b.label),
+    );
+    for (const g of list) {
+      g.rooms.sort((a, b) =>
+        a.room_number.localeCompare(b.room_number, undefined, { numeric: true }),
+      );
     }
-    return [...groups.entries()].sort(([a], [b]) => {
-      if (a === "—") return 1;
-      if (b === "—") return -1;
-      return Number(a) - Number(b);
-    });
-  }, [visible]);
+    return list;
+  }, [rows, grouping]);
+
+  const sleeps = new Map(
+    (roomTypes.data ?? []).map((t) => [t.name, t.max_occupancy]),
+  );
+  const open = board?.find((r) => r.room_id === openId);
 
   return (
+    // Header on the canvas; only the list inside the card scrolls.
     <div className="flex h-full flex-col gap-3">
       <PageHeader
         title="Rooms"
-        description="Live status, occupancy, and housekeeping at a glance."
+        description="Find a free room, and see what each one needs"
+        actions={
+          isAdmin && (
+            <Link
+              to="/settings#rooms"
+              aria-label="Set up rooms"
+              className={buttonVariants({ variant: "outline" })}
+            >
+              <Settings className="h-4 w-4" />
+              <span className="hidden sm:inline">Set up rooms</span>
+            </Link>
+          )
+        }
       />
 
-      {/* Stat cards */}
-      <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
-        <StatCard
-          label="Total rooms"
-          value={counts.total}
-          icon={<Building2 className="h-5 w-5" />}
-          tint="bg-muted text-foreground"
+      {dashboard.isError && board && (
+        <StaleNotice
+          updatedAt={dashboard.dataUpdatedAt}
+          onRetry={() => void dashboard.refetch()}
+          retrying={dashboard.isFetching}
         />
-        <StatCard
-          label="Occupied"
-          value={counts.occupied}
-          icon={<Users className="h-5 w-5" />}
-          tint="bg-sky-100 text-sky-600"
-          valueClass="text-sky-600"
-        />
-        <StatCard
-          label="Ready"
-          value={counts.ready}
-          icon={<CheckCircle2 className="h-5 w-5" />}
-          tint="bg-emerald-100 text-emerald-600"
-          valueClass="text-emerald-600"
-        />
-        <StatCard
-          label="Cleaning"
-          value={counts.dirty}
-          icon={<Sparkles className="h-5 w-5" />}
-          tint="bg-amber-100 text-amber-600"
-          valueClass="text-amber-600"
-        />
-      </div>
-
-      {/* Search + status filters */}
-      <div className="mt-2 flex flex-wrap items-center justify-between gap-3">
-        <div className="relative w-full sm:w-auto">
-          <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
-          <Input
-            value={query}
-            onChange={(e) => setQuery(e.target.value)}
-            placeholder="Search by room number or guest…"
-            aria-label="Search rooms"
-            className="w-full pl-9 sm:w-72"
-          />
-        </div>
-        <div className="flex flex-wrap items-center gap-1.5">
-          {FILTERS.map((f) => {
-            const active = filter === f.key;
-            return (
-              <button
-                key={f.key}
-                type="button"
-                onClick={() => setFilter(f.key)}
-                aria-pressed={active}
-                className={cn(
-                  "flex items-center gap-1.5 rounded-full border px-3 py-1.5 text-sm font-medium transition-colors",
-                  active
-                    ? "border-transparent bg-primary text-primary-foreground"
-                    : "border-border text-muted-foreground hover:bg-accent hover:text-foreground",
-                )}
-              >
-                {f.dot && <span className={cn("h-2 w-2 rounded-full", f.dot)} />}
-                {f.label}
-              </button>
-            );
-          })}
-        </div>
-      </div>
-
-      {/* Tiles */}
-      {rooms.isLoading ? (
-        <div className="flex flex-1 items-center justify-center rounded-3xl bg-card shadow-panel">
-          <CenteredSpinner label="Loading rooms…" />
-        </div>
-      ) : rooms.isError ? (
-        <ErrorBox message={(rooms.error as Error).message} />
-      ) : !hasTypes ? (
-        <EmptyBox
-          icon={<BedDouble className="h-8 w-8 text-muted-foreground" />}
-          title="Create a room type first"
-          body="Room setup lives in Settings → Rooms & room types."
-        />
-      ) : !rooms.data || rooms.data.length === 0 ? (
-        <EmptyBox
-          icon={<BedDouble className="h-8 w-8 text-muted-foreground" />}
-          title="No rooms yet"
-          body="Add rooms in Settings → Rooms & room types."
-        />
-      ) : (
-        <div className="min-h-0 flex-1 overflow-auto">
-          {visible.length === 0 ? (
-            <p className="py-16 text-center text-sm text-muted-foreground">
-              No rooms match your search.
-            </p>
-          ) : (
-            <div className="space-y-5 pb-1">
-              {byFloor.map(([floor, items]) => {
-                const isCollapsed = collapsedFloors.has(floor);
-                return (
-                  <section key={floor}>
-                    <button
-                      type="button"
-                      onClick={() => toggleFloor(floor)}
-                      aria-expanded={!isCollapsed}
-                      className="mb-2 flex w-full items-center gap-2 text-left"
-                    >
-                      <ChevronDown
-                        className={cn(
-                          "h-4 w-4 text-muted-foreground transition-transform",
-                          isCollapsed && "-rotate-90",
-                        )}
-                      />
-                      <h3 className="text-sm font-semibold tracking-tight">
-                        {floor === "—" ? "Unassigned floor" : `Floor ${floor}`}
-                      </h3>
-                      <span className="text-xs text-muted-foreground">
-                        {items.length} room{items.length === 1 ? "" : "s"}
-                      </span>
-                    </button>
-                    {!isCollapsed && (
-                      <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 2xl:grid-cols-6">
-                        {items.map(({ room, stay, state }) => (
-                          <RoomTile
-                            key={room.id}
-                            room={room}
-                            stay={stay}
-                            state={state}
-                            onOpen={() => setActing({ room, stay, state })}
-                          />
-                        ))}
-                      </div>
-                    )}
-                  </section>
-                );
-              })}
-            </div>
-          )}
-        </div>
       )}
 
-      {acting && (
-        <RoomActionsDialog
-          room={acting.room}
-          stay={acting.stay}
-          onClose={() => setActing(null)}
+      <div className="flex min-h-0 flex-1 flex-col overflow-hidden rounded-3xl bg-card shadow-panel">
+        <div className="flex flex-col gap-3 border-b border-border px-3 pt-3 sm:px-4 xl:flex-row-reverse xl:items-center xl:justify-between xl:pt-0">
+          <div className="flex items-center gap-2">
+            <div className="relative min-w-0 flex-1 xl:w-48 xl:flex-none">
+              <Search className="pointer-events-none absolute left-2.5 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
+              <Input
+                type="search"
+                value={query}
+                onChange={(e) => search(e.target.value)}
+                placeholder="Room or guest"
+                aria-label="Search all rooms by number, type or guest"
+                className="h-9 w-full pl-8 shadow-none"
+              />
+            </div>
+            <div
+              role="group"
+              aria-label="Group rooms by"
+              className="flex shrink-0 rounded-lg bg-muted p-0.5 text-xs"
+            >
+              {(["type", "floor"] as const).map((g) => (
+                <button
+                  key={g}
+                  type="button"
+                  aria-pressed={grouping === g}
+                  onClick={() => changeGrouping(g)}
+                  className={cn(
+                    "rounded-md px-2.5 py-2 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+                    grouping === g
+                      ? "bg-card font-medium text-foreground shadow-sm"
+                      : "text-muted-foreground hover:text-foreground",
+                  )}
+                >
+                  {g === "floor" ? "By floor" : "By type"}
+                </button>
+              ))}
+            </div>
+          </div>
+          <div
+            role="group"
+            aria-label="Which rooms"
+            className="-mx-3 flex overflow-x-auto px-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden sm:-mx-4 sm:px-2 xl:mx-0 xl:-ml-2 xl:px-0"
+          >
+            {VIEWS.map((v) => {
+              const active = v.key === view.key;
+              return (
+                <button
+                  key={v.key}
+                  type="button"
+                  aria-pressed={active}
+                  onClick={() => show({ view: v.key, q: query })}
+                  className={cn(
+                    "flex shrink-0 items-center gap-1.5 whitespace-nowrap border-b-2 px-2.5 py-3 text-sm font-medium transition-colors focus-visible:rounded-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring xl:py-4",
+                    active
+                      ? "border-blue-600 text-foreground"
+                      : "border-transparent text-muted-foreground hover:text-foreground",
+                  )}
+                >
+                  {v.label}
+                  {board && (
+                    <span className="text-xs font-normal tabular-nums text-muted-foreground">
+                      {found.filter((r) => v.match(r, day)).length}
+                    </span>
+                  )}
+                </button>
+              );
+            })}
+          </div>
+        </div>
+
+        {dashboard.isLoading ? (
+          <div className="flex flex-1 items-center justify-center">
+            <CenteredSpinner label="Loading rooms…" />
+          </div>
+        ) : !board ? (
+          <div className="flex flex-1 items-center justify-center">
+            <LoadError
+              title="Couldn't load rooms"
+              body="We can't show which rooms are free right now. Check your connection and try again."
+              onRetry={() => void dashboard.refetch()}
+              retrying={dashboard.isFetching}
+            />
+          </div>
+        ) : rows.length === 0 ? (
+          <div className="flex flex-1 flex-col items-center justify-center gap-3 p-8 text-center">
+            <p className="text-sm text-muted-foreground">
+              {q
+                ? `No ${view.key === "all" ? "room" : `room under ${view.label}`} matches “${query.trim()}”.`
+                : `${view.empty}.`}
+            </p>
+            {q ? (
+              <Button variant="outline" size="sm" onClick={() => search("")}>
+                Clear search
+              </Button>
+            ) : (
+              board.length === 0 &&
+              isAdmin && (
+                <Link to="/settings#rooms" className={buttonVariants()}>
+                  Add room types and rooms
+                </Link>
+              )
+            )}
+          </div>
+        ) : (
+          <div
+            key={view.key}
+            className="min-h-0 flex-1 overflow-y-auto [scrollbar-gutter:stable]"
+          >
+            <div
+              aria-hidden
+              className={cn(
+                "sticky top-0 z-20 hidden h-10 items-center border-b border-border bg-card px-4 text-xs font-medium text-muted-foreground xl:grid",
+                COLUMNS,
+              )}
+            >
+              <span>Room</span>
+              <span>Today</span>
+              <span>Next arrival</span>
+              <span>Cleaning</span>
+            </div>
+            {groups.map((g) => {
+              // A search or filter always shows what it found.
+              const canCollapse = view.key === "all" && !q;
+              const isCollapsed = canCollapse && collapsed.has(g.label);
+              const max = grouping === "type" ? sleeps.get(g.label) : undefined;
+              const free = g.rooms.filter((r) => isFree(r, day)).length;
+              const heading = (
+                <>
+                  {canCollapse && (
+                    <ChevronDown
+                      className={cn(
+                        "h-4 w-4 shrink-0 text-muted-foreground transition-transform",
+                        isCollapsed && "-rotate-90",
+                      )}
+                    />
+                  )}
+                  <span className="truncate font-semibold">{g.label}</span>
+                  <span className="shrink-0 text-muted-foreground">
+                    {max && <span>Sleeps {max} · </span>}
+                    {canCollapse
+                      ? `${free} of ${g.rooms.length} free`
+                      : plural(g.rooms.length, "room")}
+                  </span>
+                </>
+              );
+              return (
+                <section key={g.label} aria-label={g.label}>
+                  <h2 className="sticky top-0 z-10 border-b border-border bg-[#f8f9fb] text-xs xl:top-10">
+                    {canCollapse ? (
+                      <button
+                        type="button"
+                        aria-expanded={!isCollapsed}
+                        onClick={() => toggleGroup(g.label)}
+                        className="flex w-full items-center gap-2 px-4 py-2.5 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+                      >
+                        {heading}
+                      </button>
+                    ) : (
+                      <span className="flex items-center gap-2 px-4 py-2.5">
+                        {heading}
+                      </span>
+                    )}
+                  </h2>
+                  {!isCollapsed && (
+                    <ul>
+                      {g.rooms.map((r) => (
+                        <RoomRow
+                          key={r.room_id}
+                          room={r}
+                          day={day}
+                          detail={
+                            grouping === "floor"
+                              ? r.room_type_name
+                              : r.floor != null
+                                ? `Floor ${r.floor}`
+                                : null
+                          }
+                          onOpen={() => setOpenId(r.room_id)}
+                        />
+                      ))}
+                    </ul>
+                  )}
+                </section>
+              );
+            })}
+          </div>
+        )}
+      </div>
+
+      {open && (
+        <RoomDialog
+          key={open.room_id}
+          room={open}
+          day={day}
+          onClose={() => setOpenId(null)}
         />
       )}
     </div>
   );
 }
 
-// Operations panel for a room: current stay (with check-in/out + a link to the
-// reservation) and a housekeeping-status toggle. Configuration lives in
-// Settings, so there's no room editing here.
-const HK_STATUSES: HousekeepingStatus[] = [
-  "clean",
-  "dirty",
-  "in_progress",
-  "inspected",
-];
+// ── One room ─────────────────────────────────────────────────────────
+interface Tonight {
+  label: string;
+  tone: string;
+  name?: string;
+  dates?: string;
+  problem?: string;
+}
 
-function RoomActionsDialog({
+function tonightOf(r: BoardRoom, day: string): Tonight {
+  const occupant = occupantOf(r);
+  if (occupant !== null) {
+    const out = r.occupant_check_out ?? r.check_out;
+    const due = isDueOut(r, day);
+    return {
+      label: due ? "Due out" : "In-house",
+      tone: due ? "bg-amber-50 text-amber-900" : "bg-emerald-50 text-emerald-900",
+      name: fullName(r.occupant_first_name, occupant),
+      dates: `${formatDateShort(r.occupant_check_in ?? r.check_in)} – ${formatDateShort(out)}`,
+      problem: out && out < day ? `Was due out ${formatDateShort(out)}` : undefined,
+    };
+  }
+  if (isExpected(r, day)) {
+    return {
+      label: "Arriving",
+      tone: "bg-blue-50 text-blue-900",
+      name: fullName(r.guest_first_name, r.guest_last_name),
+      dates: `${formatDateShort(r.check_in)} – ${formatDateShort(r.check_out)}`,
+      problem: isArriving(r, day)
+        ? undefined
+        : `Was due ${formatDateShort(r.check_in)}`,
+    };
+  }
+  if (isBlocked(r)) {
+    return {
+      label: r.room_status === "out_of_order" ? "Out of order" : "Maintenance",
+      tone: "bg-slate-100 text-slate-700",
+    };
+  }
+  return { label: "Free", tone: "bg-card text-foreground ring-1 ring-inset ring-border" };
+}
+
+function RoomRow({
   room,
-  stay,
-  onClose,
+  day,
+  detail,
+  onOpen,
 }: {
-  room: Room;
-  stay: TimelineStay | undefined;
-  onClose: () => void;
+  room: BoardRoom;
+  day: string;
+  detail: string | null;
+  onOpen: () => void;
 }) {
-  const hk = useUpdateHousekeeping();
-  const status = useUpdateRoomStatus(stay?.reservation_id ?? "");
-  // Track the selection locally so the highlight moves immediately — the `room`
-  // prop is a snapshot from the board and won't refresh while the dialog is open.
-  const [hkStatus, setHkStatus] = useState<HousekeepingStatus>(
-    room.housekeeping_status as HousekeepingStatus,
-  );
-
+  const tonight = tonightOf(room, day);
+  const free = isFree(room, day);
+  const turnover = occupantOf(room) !== null && isExpected(room, day);
   return (
-    <Dialog
-      open
-      onClose={onClose}
-      title={`Room ${room.room_number}`}
-      description={room.room_type_name}
+    <li
+      className={cn(
+        "relative grid grid-cols-[4.5rem_minmax(0,1fr)_auto] items-start gap-x-3 border-b border-border px-4 py-3 text-sm transition-colors hover:bg-muted/50 xl:min-h-[4rem] xl:items-center",
+        COLUMNS,
+      )}
     >
-      <div className="space-y-5">
-        <section className="space-y-2">
-          <div className="text-sm font-medium">Today</div>
-          {stay ? (
-            <div className="rounded-lg border border-border p-3">
-              <div className="text-sm font-medium">
-                {stay.guest_first_name} {stay.guest_last_name}
-              </div>
-              <div className="mt-0.5 text-xs capitalize text-muted-foreground">
-                {shortDate(stay.check_in)} – {shortDate(stay.check_out)} ·{" "}
-                {stay.status.replace(/_/g, " ")}
-              </div>
-              <div className="mt-3 flex flex-wrap items-center gap-2">
-                <Link
-                  to={`/reservations/${stay.reservation_id}`}
-                  onClick={onClose}
-                  className="text-sm font-medium text-blue-500 hover:underline"
-                >
-                  View reservation →
-                </Link>
-                {stay.status === "confirmed" && (
-                  <Button
-                    size="sm"
-                    disabled={status.isPending}
-                    onClick={() =>
-                      status.mutate(
-                        { roomId: stay.id, status: "checked_in" },
-                        { onSuccess: onClose },
-                      )
-                    }
-                  >
-                    {status.isPending && <Spinner />}
-                    Check in
-                  </Button>
-                )}
-                {stay.status === "checked_in" && (
-                  <Button
-                    size="sm"
-                    variant="outline"
-                    disabled={status.isPending}
-                    onClick={() =>
-                      status.mutate(
-                        { roomId: stay.id, status: "checked_out" },
-                        { onSuccess: onClose },
-                      )
-                    }
-                  >
-                    {status.isPending && <Spinner />}
-                    Check out
-                  </Button>
-                )}
-              </div>
-            </div>
-          ) : (
-            <p className="text-sm text-muted-foreground">
-              No guest in this room today.
-            </p>
-          )}
-        </section>
-
-        <section className="space-y-2">
-          <div className="text-sm font-medium">Housekeeping</div>
-          <div className="flex flex-wrap gap-1.5">
-            {HK_STATUSES.map((s) => (
-              <button
-                key={s}
-                type="button"
-                disabled={hk.isPending}
-                onClick={() => {
-                  setHkStatus(s);
-                  hk.mutate(
-                    { id: room.id, status: s },
-                    {
-                      onError: () =>
-                        setHkStatus(
-                          room.housekeeping_status as HousekeepingStatus,
-                        ),
-                    },
-                  );
-                }}
-                className={cn(
-                  "rounded-full border px-3 py-1 text-sm capitalize transition-colors",
-                  hkStatus === s
-                    ? "border-transparent bg-primary text-primary-foreground"
-                    : "border-border text-muted-foreground hover:bg-accent hover:text-foreground",
-                )}
-              >
-                {s.replace(/_/g, " ")}
-              </button>
-            ))}
+      <div className="row-span-3 min-w-0 xl:row-span-1">
+        {/* Stretched over the row, so anywhere that isn't a button opens it. */}
+        <button
+          type="button"
+          onClick={onOpen}
+          aria-label={`Room ${room.room_number}, ${tonight.label}${tonight.name ? `, ${tonight.name}` : ""}`}
+          className="text-base font-semibold tabular-nums after:absolute after:inset-0 focus-visible:outline-none focus-visible:after:ring-2 focus-visible:after:ring-inset focus-visible:after:ring-ring"
+        >
+          {room.room_number}
+        </button>
+        {detail && (
+          <div className="text-xs text-muted-foreground xl:truncate" title={detail}>
+            {detail}
           </div>
-        </section>
+        )}
       </div>
-    </Dialog>
+
+      <div className="min-w-0 sm:flex sm:items-center sm:gap-3">
+        <span
+          className={cn(
+            "inline-block shrink-0 rounded-full px-2.5 py-1 text-center text-xs font-medium sm:w-24",
+            tonight.tone,
+          )}
+        >
+          {tonight.label}
+        </span>
+        {tonight.name && (
+          <div className="mt-1 min-w-0 sm:mt-0">
+            <div className="truncate font-medium">{tonight.name}</div>
+            <div
+              className={cn(
+                "text-xs",
+                tonight.problem ? "font-medium text-red-700" : "text-muted-foreground",
+              )}
+            >
+              {tonight.problem ?? tonight.dates}
+            </div>
+          </div>
+        )}
+      </div>
+
+      <div className="col-span-2 col-start-2 min-w-0 empty:hidden xl:col-span-1 xl:col-start-auto">
+        {turnover ? (
+          <span className="mt-1 block truncate text-xs font-medium text-blue-800 xl:mt-0 xl:text-sm">
+            <span className="xl:hidden">Next: </span>
+            {fullName(room.guest_first_name, room.guest_last_name)},{" "}
+            {isArriving(room, day) ? "today" : "late"}
+          </span>
+        ) : room.next_check_in ? (
+          <>
+            <span className="text-xs text-muted-foreground xl:hidden">
+              Next arrival{" "}
+            </span>
+            <span className="text-xs xl:text-sm">
+              {formatDateShort(room.next_check_in)}
+            </span>
+            {free && (
+              <span className="text-xs text-muted-foreground xl:block">
+                <span className="xl:hidden"> · </span>
+                Free for {plural(nights(day, room.next_check_in), "night")}
+              </span>
+            )}
+          </>
+        ) : (
+          room.next_check_in === null && (
+            <span className="hidden text-muted-foreground xl:inline">
+              None booked
+            </span>
+          )
+        )}
+      </div>
+
+      <Cleaning room={room} />
+
+      <div className="relative z-10 col-start-3 row-start-1 justify-self-end empty:hidden xl:col-start-5">
+        <NextStep room={room} day={day} />
+      </div>
+    </li>
+  );
+}
+
+const CLEANING_LABEL: Record<string, string> = {
+  dirty: "Needs cleaning",
+  in_progress: "Being cleaned",
+  clean: "Clean",
+  inspected: "Inspected",
+};
+
+function Cleaning({ room }: { room: BoardRoom }) {
+  const auth = useAuth();
+  const update = useUpdateHousekeeping();
+  const step = nextCleaningStep(room.housekeeping_status);
+  return (
+    // Below xl there is no column to fill, so only say it when it needs doing.
+    <div
+      className={cn(
+        "col-span-2 col-start-2 flex-wrap items-center gap-x-2 xl:col-span-1 xl:col-start-auto xl:block",
+        step ? "flex" : "hidden",
+      )}
+    >
+      <div
+        className={cn(
+          "text-xs xl:text-sm",
+          step ? "font-medium text-orange-800" : "text-muted-foreground",
+        )}
+      >
+        {CLEANING_LABEL[room.housekeeping_status] ?? room.housekeeping_status}
+      </div>
+      {step && can(auth, "housekeeping", "manage") && (
+        <button
+          type="button"
+          disabled={update.isPending}
+          aria-label={`${step.label}, room ${room.room_number}`}
+          onClick={() => update.mutate({ id: room.room_id, status: step.to })}
+          className="relative z-10 -ml-1 inline-flex min-h-[2.25rem] items-center gap-1.5 rounded px-1 text-xs font-medium text-blue-600 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-60 xl:min-h-[1.5rem]"
+        >
+          {update.isPending && <Spinner />}
+          {step.label}
+        </button>
+      )}
+      <ActionError error={update.error} />
+    </div>
+  );
+}
+
+// The one thing the front desk would do with this room now, if anything.
+function NextStep({ room, day }: { room: BoardRoom; day: string }) {
+  const auth = useAuth();
+  if (isDueOut(room, day)) {
+    return (
+      <StayButton
+        label="Check out"
+        to="checked_out"
+        reservationId={room.occupant_reservation_id}
+        stayId={room.occupant_reservation_room_id}
+        who={`${fullName(room.occupant_first_name, occupantOf(room))}, room ${room.room_number}`}
+      />
+    );
+  }
+  if (occupantOf(room) === null && isExpected(room, day)) {
+    return (
+      <StayButton
+        label="Check in"
+        to="checked_in"
+        reservationId={room.reservation_id}
+        stayId={room.reservation_room_id}
+        who={`${fullName(room.guest_first_name, room.guest_last_name)}, room ${room.room_number}`}
+      />
+    );
+  }
+  if (isFree(room, day) && can(auth, "reservations", "create")) {
+    return (
+      <Link
+        to={`/reservations/new?roomId=${room.room_id}&checkIn=${day}`}
+        aria-label={`Book room ${room.room_number}`}
+        className={buttonVariants({ variant: "outline", size: "sm" })}
+      >
+        Book
+      </Link>
+    );
+  }
+  return null;
+}
+
+function StayButton({
+  label,
+  to,
+  reservationId,
+  stayId,
+  who,
+}: {
+  label: string;
+  to: "checked_in" | "checked_out";
+  reservationId: string | null | undefined;
+  stayId: string | null | undefined;
+  who: string;
+}) {
+  const auth = useAuth();
+  const update = useUpdateRoomStatus(reservationId ?? "");
+  if (!stayId || !can(auth, "reservations", "update")) return null;
+  return (
+    <div>
+      <Button
+        size="sm"
+        variant="outline"
+        disabled={update.isPending}
+        aria-label={`${label} ${who}`}
+        onClick={() => update.mutate({ roomId: stayId, status: to })}
+      >
+        {update.isPending && <Spinner />}
+        {label}
+      </Button>
+      <ActionError error={update.error} />
+    </div>
   );
 }
 
@@ -673,119 +915,6 @@ export function RoomsSetup() {
         }
       />
     </div>
-  );
-}
-
-function StatCard({
-  label,
-  value,
-  icon,
-  tint,
-  valueClass,
-}: {
-  label: string;
-  value: number;
-  icon: React.ReactNode;
-  tint: string;
-  valueClass?: string;
-}) {
-  return (
-    <div className="flex items-center justify-between rounded-3xl bg-card p-5 shadow-panel">
-      <div>
-        <div className="text-[0.8125rem] font-medium text-muted-foreground">
-          {label}
-        </div>
-        <div
-          className={cn(
-            "mt-1 text-[1.75rem] font-semibold leading-tight tabular-nums",
-            valueClass,
-          )}
-        >
-          {value}
-        </div>
-      </div>
-      <div
-        className={cn(
-          "flex h-10 w-10 items-center justify-center rounded-xl",
-          tint,
-        )}
-      >
-        {icon}
-      </div>
-    </div>
-  );
-}
-
-function RoomTile({
-  room,
-  stay,
-  state,
-  onOpen,
-}: {
-  room: Room;
-  stay: TimelineStay | undefined;
-  state: TileState;
-  onOpen: () => void;
-}) {
-  const meta = STATE_META[state];
-  return (
-    <button
-      type="button"
-      onClick={onOpen}
-      className={cn(
-        "group flex flex-col rounded-2xl border border-transparent p-3 text-left shadow-panel transition-all duration-200 hover:-translate-y-0.5 hover:shadow-panel-hover",
-        meta.tile,
-      )}
-    >
-      <div className="flex items-center justify-between gap-2">
-        <span className="truncate rounded-full bg-background/70 px-2 py-0.5 text-[11px] font-medium text-muted-foreground ring-1 ring-border">
-          {room.room_type_name}
-        </span>
-        <span
-          className={cn("h-2.5 w-2.5 shrink-0 rounded-full", meta.dot)}
-          title={meta.label}
-        />
-      </div>
-
-      <div className="mt-1.5 text-2xl font-bold tracking-tight">
-        {room.room_number}
-      </div>
-
-      {/* Footer varies by state — kept to a single compact line */}
-      <div className="mt-2 min-h-[2.25rem]">
-        {state === "occupied" && stay ? (
-          <div className="flex items-center gap-2">
-            <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-sky-100 text-[11px] font-semibold text-sky-700">
-              {(stay.guest_first_name[0] ?? "") + (stay.guest_last_name[0] ?? "")}
-            </span>
-            <div className="min-w-0">
-              <div className="truncate text-xs font-medium">
-                {stay.guest_first_name} {stay.guest_last_name}
-              </div>
-              <div className="truncate text-[11px] text-muted-foreground">
-                {shortDate(stay.check_in)} – {shortDate(stay.check_out)}
-                {stay.status === "confirmed" && " · Arriving"}
-              </div>
-            </div>
-          </div>
-        ) : state === "dirty" ? (
-          <span className="inline-flex items-center gap-1.5 rounded-full bg-amber-50 px-2.5 py-1 text-xs font-medium text-amber-700">
-            <Sparkles className="h-3.5 w-3.5" />
-            Housekeeping
-          </span>
-        ) : state === "maintenance" ? (
-          <span className="inline-flex items-center gap-1.5 rounded-full bg-muted px-2.5 py-1 text-xs font-medium text-muted-foreground">
-            <Wrench className="h-3.5 w-3.5" />
-            {room.status === "out_of_order" ? "Out of order" : "Maintenance"}
-          </span>
-        ) : (
-          <span className="inline-flex items-center gap-1.5 text-xs text-muted-foreground">
-            <CheckCircle2 className="h-3.5 w-3.5 text-emerald-500" />
-            Ready
-          </span>
-        )}
-      </div>
-    </button>
   );
 }
 
