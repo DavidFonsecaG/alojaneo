@@ -21,6 +21,7 @@ import {
   useUpdateRoom,
   useUpdateRoomType,
 } from "../lib/setup";
+import { photoToJpeg } from "../lib/image";
 import { cn } from "../lib/utils";
 import type { Room, RoomType } from "../types";
 
@@ -380,28 +381,28 @@ function RoomTypeDialog({
   );
 }
 
+// Sharp in the booking page's largest view, small enough to load fast.
+const ROOM_PHOTO_MAX_SIDE = 1600;
+
 function Photos({ typeId }: { typeId: string }) {
   const photos = useRoomTypePhotos(typeId);
   const add = useAddRoomTypePhoto(typeId);
   const remove = useDeleteRoomTypePhoto(typeId);
   const [error, setError] = useState<string | null>(null);
 
-  function onPick(e: ChangeEvent<HTMLInputElement>) {
+  async function onPick(e: ChangeEvent<HTMLInputElement>) {
     const file = e.target.files?.[0];
     e.target.value = ""; // allow picking the same file again
     if (!file) return;
-    if (file.size > 5 * 1024 * 1024) {
-      setError("That image is over 5 MB. Choose a smaller one.");
-      return;
-    }
     setError(null);
-    const reader = new FileReader();
-    reader.onerror = () => setError("Couldn't read that image.");
-    reader.onload = () =>
-      add.mutate(reader.result as string, {
+    try {
+      const photo = await photoToJpeg(file, ROOM_PHOTO_MAX_SIDE);
+      add.mutate(photo, {
         onError: (err) => setError(`Couldn't add the photo: ${err.message}`),
       });
-    reader.readAsDataURL(file);
+    } catch (err) {
+      setError((err as Error).message);
+    }
   }
 
   return (
@@ -420,7 +421,7 @@ function Photos({ typeId }: { typeId: string }) {
             type="file"
             accept="image/*"
             className="sr-only"
-            onChange={onPick}
+            onChange={(e) => void onPick(e)}
             disabled={add.isPending}
           />
         </label>
