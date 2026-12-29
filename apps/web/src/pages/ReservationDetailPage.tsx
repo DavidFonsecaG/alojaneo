@@ -87,7 +87,7 @@ export function ReservationDetailPage() {
         }
       />
 
-      <div>
+      <div className="setup-button-space">
         <BackLink />
 
         <div className="mt-4 grid gap-6 lg:grid-cols-3">

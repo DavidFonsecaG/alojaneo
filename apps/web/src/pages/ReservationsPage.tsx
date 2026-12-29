@@ -452,7 +452,7 @@ export function ReservationsPage() {
             {/* Phone and tablet: the columns would be cut off */}
             <div
               key={`list-${view}`}
-              className="min-h-0 flex-1 overflow-y-auto xl:hidden"
+              className="setup-button-space min-h-0 flex-1 overflow-y-auto xl:hidden"
             >
               {groups.map((g) => (
                 <section key={g.label ?? "rows"} aria-label={g.label ?? undefined}>
@@ -476,7 +476,7 @@ export function ReservationsPage() {
 
             <Table
               key={`table-${view}`}
-              containerClassName="hidden min-h-0 flex-1 xl:block"
+              containerClassName="setup-button-space hidden min-h-0 flex-1 xl:block"
             >
               <TableHeader className="sticky top-0 z-10 bg-card">
                 <tr>

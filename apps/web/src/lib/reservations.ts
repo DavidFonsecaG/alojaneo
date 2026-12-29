@@ -5,6 +5,7 @@ import {
   useQueryClient,
 } from "@tanstack/react-query";
 import { api } from "./api";
+import { ONBOARDING_KEY } from "./onboarding";
 import type {
   Payment,
   PaymentMethod,
@@ -95,6 +96,7 @@ export function useCreateReservation() {
     mutationFn: (input: CreateReservationInput) =>
       api.post<{ id: string }>("/reservations", input),
     onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ONBOARDING_KEY });
       qc.invalidateQueries({ queryKey: ["reservations"] });
       qc.invalidateQueries({ queryKey: ["timeline"] });
     },

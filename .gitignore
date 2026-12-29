@@ -6,4 +6,8 @@ dist
 *.log
 *.md
 
+# Playwright (browser test) output
+test-results
+playwright-report
+
 .claude/settings.local.json

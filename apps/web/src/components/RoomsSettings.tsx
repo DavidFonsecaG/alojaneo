@@ -94,7 +94,10 @@ export function RoomsSettings() {
             For example “Standard Double”. Then add the rooms you have of that
             type.
           </p>
-          <Button className="mt-3" onClick={() => setTypeForm("new")}>
+          <Button
+            className="mt-3"
+            data-onboarding="add-room-type"
+            onClick={() => setTypeForm("new")}>
             <Plus className="h-4 w-4" />
             Add room type
           </Button>
@@ -105,12 +108,16 @@ export function RoomsSettings() {
             <p className="text-xs text-muted-foreground">
               {plural(types.length, "room type")}, {plural(all.length, "room")}
             </p>
-            <Button size="sm" onClick={() => setTypeForm("new")}>
+            <Button
+              size="sm"
+              data-onboarding="add-room-type"
+              onClick={() => setTypeForm("new")}
+            >
               <Plus className="h-4 w-4" />
               Add room type
             </Button>
           </div>
-          <ul className="min-h-0 flex-1 overflow-y-auto">
+          <ul className="setup-button-space min-h-0 flex-1 overflow-y-auto">
             {types.map((t) => (
               <TypeRow
                 key={t.id}
@@ -224,6 +231,7 @@ function TypeRow({
         <button
           type="button"
           onClick={onAddRoom}
+          data-onboarding="add-room"
           aria-label={`Add room to ${type.name}`}
           className={cn(
             chip,

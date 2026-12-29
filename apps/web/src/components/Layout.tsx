@@ -1,4 +1,11 @@
-import { createContext, useContext, useEffect, useState } from "react";
+import {
+  createContext,
+  lazy,
+  Suspense,
+  useContext,
+  useEffect,
+  useState,
+} from "react";
 import { createPortal } from "react-dom";
 import { Link, NavLink, Outlet, useLocation } from "react-router-dom";
 import {
@@ -19,6 +26,10 @@ import { useAuth } from "../lib/auth";
 import { cn } from "../lib/utils";
 import { AccountMenu, NotificationsBell } from "./SidebarAccount";
 import { AnnouncementBanner } from "./AnnouncementBanner";
+import { onOpenOnboarding } from "../lib/onboarding";
+import { OnboardingBoundary } from "./onboarding/OnboardingBoundary";
+
+const OnboardingWidget = lazy(() => import("./onboarding/OnboardingWidget"));
 
 interface NavItem {
   to: string;
@@ -81,6 +92,8 @@ export function Layout() {
   const [mobileOpen, setMobileOpen] = useState(false);
   // Close it on navigation and when the viewport grows to desktop.
   useEffect(() => setMobileOpen(false), [location.pathname]);
+  // The setup guide opens from the account menu inside this drawer.
+  useEffect(() => onOpenOnboarding(() => setMobileOpen(false)), []);
   useEffect(() => {
     if (isDesktop) setMobileOpen(false);
   }, [isDesktop]);
@@ -265,6 +278,12 @@ export function Layout() {
           </div>
         </PageBarContext.Provider>
       </main>
+
+      <OnboardingBoundary>
+        <Suspense fallback={null}>
+          <OnboardingWidget />
+        </Suspense>
+      </OnboardingBoundary>
     </div>
   );
 }

@@ -179,7 +179,7 @@ export function PaymentSettings({
 
   return (
     <>
-      <div className="min-h-0 flex-1 overflow-y-auto">
+      <div className="setup-button-space min-h-0 flex-1 overflow-y-auto">
         {/* What the choices below add up to. Without a working gateway the
             API settles deposits in test mode, so say that plainly. */}
         <p

@@ -5,6 +5,7 @@ import {
   type QueryKey,
 } from "@tanstack/react-query";
 import { api } from "./api";
+import { ONBOARDING_KEY } from "./onboarding";
 import type {
   DepositPolicyType,
   Guest,
@@ -58,7 +59,7 @@ export function useUpdateHotelProfile() {
   return useInvalidatingMutation(
     (input: HotelProfileInput) =>
       api.patch<HotelProfile>("/hotel/profile", input),
-    [["hotel-profile"]],
+    [["hotel-profile"], ONBOARDING_KEY],
     ["hotel-profile"],
   );
 }
@@ -176,7 +177,7 @@ export interface CreateUserInput {
 export function useCreateUser() {
   return useInvalidatingMutation(
     (input: CreateUserInput) => api.post<HotelUser>("/users", input),
-    [["users"]],
+    [["users"], ONBOARDING_KEY],
   );
 }
 
@@ -196,7 +197,7 @@ export function useUpdateUser() {
 export function useDeleteUser() {
   return useInvalidatingMutation(
     (id: string) => api.del<void>(`/users/${id}`),
-    [["users"]],
+    [["users"], ONBOARDING_KEY],
   );
 }
 
@@ -218,7 +219,7 @@ export interface RoomTypeInput {
 export function useCreateRoomType() {
   return useInvalidatingMutation(
     (input: RoomTypeInput) => api.post<RoomType>("/room-types", input),
-    [["room-types"]],
+    [["room-types"], ONBOARDING_KEY],
   );
 }
 
@@ -273,7 +274,7 @@ export interface RoomInput {
 export function useCreateRoom() {
   return useInvalidatingMutation(
     (input: RoomInput) => api.post<Room>("/rooms", input),
-    [["rooms"], ["dashboard"]],
+    [["rooms"], ["dashboard"], ONBOARDING_KEY],
   );
 }
 
@@ -288,7 +289,7 @@ export function useUpdateRoom() {
 export function useDeleteRoom() {
   return useInvalidatingMutation(
     (id: string) => api.del<void>(`/rooms/${id}`),
-    [["rooms"], ["dashboard"]],
+    [["rooms"], ["dashboard"], ONBOARDING_KEY],
   );
 }
 
@@ -326,7 +327,7 @@ export interface RatePlanInput {
 export function useCreateRatePlan() {
   return useInvalidatingMutation(
     (input: RatePlanInput) => api.post<RatePlan>("/rate-plans", input),
-    [["rate-plans"]],
+    [["rate-plans"], ONBOARDING_KEY],
   );
 }
 
@@ -334,14 +335,14 @@ export function useUpdateRatePlan() {
   return useInvalidatingMutation(
     ({ id, ...input }: RatePlanInput & { id: string }) =>
       api.put<RatePlan>(`/rate-plans/${id}`, input),
-    [["rate-plans"]],
+    [["rate-plans"], ONBOARDING_KEY],
   );
 }
 
 export function useDeleteRatePlan() {
   return useInvalidatingMutation(
     (id: string) => api.del<void>(`/rate-plans/${id}`),
-    [["rate-plans"]],
+    [["rate-plans"], ONBOARDING_KEY],
   );
 }
 

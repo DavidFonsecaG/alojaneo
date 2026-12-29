@@ -1,5 +1,6 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { api } from "./api";
+import { ONBOARDING_KEY } from "./onboarding";
 import type { ReservationRoomStatus } from "../types";
 
 // ── Bulk reservation import (migrating off another PMS) ──────────────
@@ -319,6 +320,7 @@ export function useImportReservations() {
       qc.invalidateQueries({ queryKey: ["timeline"] });
       qc.invalidateQueries({ queryKey: ["dashboard"] });
       qc.invalidateQueries({ queryKey: ["guests"] });
+      qc.invalidateQueries({ queryKey: ONBOARDING_KEY });
     },
   });
 }

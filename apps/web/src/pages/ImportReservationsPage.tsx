@@ -26,6 +26,7 @@ import {
 } from "../lib/import";
 import { useRoomTypes, useRooms } from "../lib/setup";
 import { formatMoney, formatDate, nights } from "../lib/format";
+import { useSetupButtonClearance } from "../lib/onboarding";
 import { cn } from "../lib/utils";
 
 type Stage = "upload" | "review" | "done";
@@ -34,6 +35,7 @@ export function ImportReservationsPage() {
   const navigate = useNavigate();
   const fileRef = useRef<HTMLInputElement>(null);
   const importMut = useImportReservations();
+  const clearSetupButton = useSetupButtonClearance();
 
   const [stage, setStage] = useState<Stage>("upload");
   const [fileName, setFileName] = useState("");
@@ -342,7 +344,10 @@ export function ImportReservationsPage() {
             )}
 
             {/* Action bar */}
-            <div className="sticky bottom-0 -mx-4 flex items-center justify-between gap-3 border-t border-border bg-card px-4 py-3 sm:-mx-6 sm:px-6">
+            <div
+              ref={clearSetupButton}
+              className="sticky bottom-0 -mx-4 flex items-center justify-between gap-3 border-t border-border bg-card px-4 py-3 sm:-mx-6 sm:px-6"
+            >
               <p className="text-sm text-muted-foreground">
                 {counts.importable} booking{counts.importable === 1 ? "" : "s"} will
                 be imported

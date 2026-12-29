@@ -259,7 +259,7 @@ export function PaymentsPage() {
         ) : (
           <>
             {/* Mobile: payments as stacked cards — the wide table would clip. */}
-            <ul className="min-h-0 flex-1 space-y-2.5 overflow-y-auto p-3 sm:hidden">
+            <ul className="setup-button-space min-h-0 flex-1 space-y-2.5 overflow-y-auto p-3 sm:hidden">
               {sorted.map((p) => {
                 const canRefund =
                   isAdmin &&
@@ -357,7 +357,7 @@ export function PaymentsPage() {
             </ul>
 
             {/* Desktop: the full sortable table. */}
-            <Table containerClassName="hidden min-h-0 flex-1 sm:block">
+            <Table containerClassName="setup-button-space hidden min-h-0 flex-1 sm:block">
             <TableHeader className="sticky top-0 z-10 bg-card">
               <TableRow>
                 <SortableHead label="Date" sortKey="date" sort={sort} onToggle={toggle} />

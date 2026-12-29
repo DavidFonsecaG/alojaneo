@@ -15,7 +15,6 @@ import {
   CheckCircle2,
 } from "lucide-react";
 import { PageHeader } from "../components/Layout";
-import { GettingStarted } from "../components/GettingStarted";
 import {
   ActionError,
   RoomBoard,
@@ -148,7 +147,7 @@ export function DashboardPage() {
   }
 
   return (
-    <div className="flex flex-col gap-3">
+    <div className="setup-button-space flex flex-col gap-3">
       <PageHeader
         title="Dashboard"
         description="Today at your hotel, at a glance."
@@ -161,8 +160,6 @@ export function DashboardPage() {
           retrying={dash.isFetching}
         />
       )}
-
-      <GettingStarted />
 
       {/* KPI strip */}
       <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 xl:grid-cols-5">

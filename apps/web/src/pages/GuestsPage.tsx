@@ -365,7 +365,7 @@ export function GuestsPage() {
         ) : (
           <div
             key={view.key}
-            className="min-h-0 flex-1 overflow-y-auto [scrollbar-gutter:stable]"
+            className="setup-button-space min-h-0 flex-1 overflow-y-auto [scrollbar-gutter:stable]"
           >
             <div
               aria-hidden

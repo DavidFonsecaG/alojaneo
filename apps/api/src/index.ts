@@ -17,6 +17,7 @@ import { hotelPaymentRoutes } from "./routes/hotelPayments.js";
 import { userRoutes } from "./routes/users.js";
 import { dashboardRoutes } from "./routes/dashboard.js";
 import { meRoutes } from "./routes/me.js";
+import { onboardingRoutes } from "./routes/onboarding.js";
 import { publicBookingRoutes } from "./routes/publicBooking.js";
 import { webhookRoutes } from "./routes/webhooks.js";
 import { platformRoutes } from "./routes/platform.js";
@@ -127,6 +128,7 @@ export function buildApp() {
   app.register(userRoutes);
   app.register(dashboardRoutes);
   app.register(meRoutes);
+  app.register(onboardingRoutes);
 
   return app;
 }

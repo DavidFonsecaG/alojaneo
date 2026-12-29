@@ -356,3 +356,17 @@ export const auditEvents = pgTable("audit_events", {
     .notNull()
     .defaultNow(),
 });
+
+// Setup checklist (migration 0019). One row per hotel, holding only what can't
+// be read from the hotel's own data.
+export const onboardingState = pgTable("onboarding_state", {
+  hotelId: uuid("hotel_id")
+    .primaryKey()
+    .references(() => hotels.id, { onDelete: "cascade" }),
+  skippedSteps: text("skipped_steps").array().notNull().default([]),
+  dismissedAt: timestamp("dismissed_at", { withTimezone: true }),
+  finishedAt: timestamp("finished_at", { withTimezone: true }),
+  updatedAt: timestamp("updated_at", { withTimezone: true })
+    .notNull()
+    .defaultNow(),
+});

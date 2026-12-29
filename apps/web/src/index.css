@@ -106,3 +106,35 @@ html[data-reduce-motion="true"] *::after {
   transition-duration: 0.001ms !important;
   scroll-behavior: auto !important;
 }
+
+/* ── Setup guide ────────────────────────────────────────────────────────
+   While its button floats in the corner, lists scroll far enough to bring
+   their last row's buttons out from under it. */
+html[data-setup-button] .setup-button-space::after {
+  content: "";
+  display: block;
+  flex-shrink: 0;
+  height: 4.5rem;
+}
+
+/* A bottom line of text ends before the button instead. */
+html[data-setup-button] .setup-button-inset {
+  padding-right: 4.5rem;
+}
+
+.driver-popover.setup-popover {
+  max-width: 17.5rem;
+  border-radius: 1rem;
+  padding: 1rem;
+  background: hsl(var(--card));
+  color: hsl(var(--foreground));
+  font-family: inherit;
+}
+.driver-popover.setup-popover .driver-popover-title {
+  padding-right: 1.5rem;
+  font: 600 0.9375rem/1.35 "Inter Variable", ui-sans-serif, sans-serif;
+}
+.driver-popover.setup-popover .driver-popover-description {
+  font: 400 0.875rem/1.5 "Inter Variable", ui-sans-serif, sans-serif;
+  color: hsl(var(--muted-foreground));
+}
