@@ -68,7 +68,7 @@ export function SortableHead({
         type="button"
         onClick={() => onToggle(sortKey)}
         className={cn(
-          "group inline-flex items-center gap-1 transition-colors hover:text-foreground",
+          "group inline-flex items-center gap-1 whitespace-nowrap transition-colors hover:text-foreground",
           align === "right" && "flex-row-reverse",
           active && "text-foreground",
         )}

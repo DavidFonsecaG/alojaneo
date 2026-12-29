@@ -629,11 +629,40 @@ describe("reservation list summary rollup", () => {
 
   it("rolls up to 'cancelled' only when every room is cancelled", async () => {
     expect((await setStatus(room1StayId, "cancelled")).statusCode).toBe(200);
-    // Mixed: one cancelled, one checked_out. Not all-cancelled and not
-    // all-checked-out, so the rollup falls through to its default 'confirmed'.
-    expect((await listItem()).status).toBe("confirmed");
+    // Mixed: one cancelled, one checked_out. The cancelled room no longer
+    // counts, so the booking is over and its dates are the other room's.
+    const mixed = await listItem();
+    expect(mixed.status).toBe("checked_out");
+    expect(date(mixed.check_in)).toBe("2027-03-03");
 
     expect((await setStatus(room2StayId, "cancelled")).statusCode).toBe(200);
     expect((await listItem()).status).toBe("cancelled");
+  });
+
+  it("rolls up to 'no_show' once no live room is left", async () => {
+    expect((await setStatus(room2StayId, "no_show")).statusCode).toBe(200);
+    expect((await listItem()).status).toBe("no_show");
+
+    expect((await setStatus(room1StayId, "confirmed")).statusCode).toBe(200);
+    expect((await listItem()).status).toBe("confirmed");
+  });
+
+  it("lists each room and what has been paid", async () => {
+    const pay = await app.inject({
+      method: "POST",
+      url: "/payments",
+      headers: { authorization: `Bearer ${token}` },
+      payload: { reservationId, amountCents: 5000, method: "cash" },
+    });
+    expect(pay.statusCode).toBe(201);
+
+    const item = await listItem();
+    expect(item.paid_cents).toBe(5000);
+    expect(item.rooms).toHaveLength(2);
+    expect(item.rooms.find((r: any) => r.id === room1StayId)).toMatchObject({
+      room_id: room1Id,
+      status: "confirmed",
+      check_in: "2027-03-01",
+    });
   });
 });

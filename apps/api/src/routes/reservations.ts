@@ -450,7 +450,18 @@ export async function reservationRoutes(app: FastifyInstance) {
       to?: string;
     };
 
-    return withTenant(req.hotelId, (tx) => {
+    return withTenant(req.hotelId, async (tx) => {
+      // What a booking has paid is payment data, so it follows payments:view
+      // even though the list itself only needs reservations:view.
+      let canSeePayments = req.role === "admin";
+      if (!canSeePayments) {
+        const [membership] = await tx`
+          select permissions from hotel_users
+          where user_id = ${req.userId} and hotel_id = ${req.hotelId}
+        `;
+        canSeePayments = membership?.permissions?.payments?.view === true;
+      }
+
       const conditions = [tx`1 = 1`];
 
       if (status) {
@@ -488,13 +499,40 @@ export async function reservationRoutes(app: FastifyInstance) {
           select
             rr.reservation_id,
             count(*)::int as room_count,
-            min(rr.check_in) as check_in,
-            max(rr.check_out) as check_out,
+            -- Released rooms don't stretch the stay, unless nothing else is left.
+            coalesce(
+              min(rr.check_in) filter (where rr.status not in ('cancelled', 'no_show')),
+              min(rr.check_in)
+            ) as check_in,
+            coalesce(
+              max(rr.check_out) filter (where rr.status not in ('cancelled', 'no_show')),
+              max(rr.check_out)
+            ) as check_out,
             count(*) filter (where rr.status = 'checked_in') as checked_in_count,
-            count(*) filter (where rr.status = 'cancelled') as cancelled_count,
-            count(*) filter (where rr.status = 'checked_out') as checked_out_count
+            count(*) filter (where rr.status = 'confirmed') as confirmed_count,
+            count(*) filter (where rr.status = 'checked_out') as checked_out_count,
+            count(*) filter (where rr.status = 'no_show') as no_show_count,
+            json_agg(
+              json_build_object(
+                'id', rr.id,
+                'room_id', rr.room_id,
+                'room_number', rm.room_number,
+                'housekeeping_status', rm.housekeeping_status,
+                'status', rr.status,
+                'check_in', to_char(rr.check_in, 'YYYY-MM-DD'),
+                'check_out', to_char(rr.check_out, 'YYYY-MM-DD')
+              )
+              order by rm.room_number
+            ) as rooms
           from reservation_rooms rr
+          join rooms rm on rm.id = rr.room_id
           group by rr.reservation_id
+        ),
+        paid_agg as (
+          select p.reservation_id, sum(p.amount_cents)::int as paid_cents
+          from payments p
+          where p.status = 'completed' and ${canSeePayments}
+          group by p.reservation_id
         )
         select
           r.id,
@@ -509,15 +547,21 @@ export async function reservationRoutes(app: FastifyInstance) {
           coalesce(agg.room_count, 0) as room_count,
           agg.check_in,
           agg.check_out,
+          coalesce(agg.rooms, '[]'::json) as rooms,
+          case when ${canSeePayments} then coalesce(paid.paid_cents, 0) end as paid_cents,
+          -- The booking follows its rooms that are still live; released rooms
+          -- only decide the status once every room is released.
           case
-            when coalesce(agg.checked_in_count, 0) > 0 then 'active'
-            when agg.room_count is not null and agg.room_count = agg.cancelled_count then 'cancelled'
-            when agg.room_count is not null and agg.room_count = agg.checked_out_count then 'checked_out'
-            else 'confirmed'
+            when agg.checked_in_count > 0 then 'active'
+            when agg.room_count is null or agg.confirmed_count > 0 then 'confirmed'
+            when agg.checked_out_count > 0 then 'checked_out'
+            when agg.no_show_count > 0 then 'no_show'
+            else 'cancelled'
           end as status
         from reservations r
         join guests g on g.id = r.guest_id
         left join room_agg agg on agg.reservation_id = r.id
+        left join paid_agg paid on paid.reservation_id = r.id
         where ${where}
         order by agg.check_in desc
       `;
