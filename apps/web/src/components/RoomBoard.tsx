@@ -25,7 +25,7 @@ const today = () => toApiDate(new Date());
 export const needsCleaning = (r: BoardRoom) =>
   r.housekeeping_status === "dirty" || r.housekeeping_status === "in_progress";
 
-const isBlocked = (r: BoardRoom) =>
+export const isBlocked = (r: BoardRoom) =>
   r.room_status != null && r.room_status !== "available";
 
 // Whoever is physically in the room. The fallback covers an API that does not
@@ -34,7 +34,7 @@ export const occupantOf = (r: BoardRoom): string | null =>
   r.occupant_last_name ??
   (r.stay_status === "checked_in" ? r.guest_last_name : null);
 
-const isDueOut = (r: BoardRoom, day: string) => {
+export const isDueOut = (r: BoardRoom, day: string) => {
   const out = r.occupant_check_out ?? r.check_out;
   return occupantOf(r) !== null && out !== null && out <= day;
 };
@@ -43,10 +43,10 @@ export const isArriving = (r: BoardRoom, day: string) =>
   r.stay_status === "confirmed" && r.check_in === day;
 
 // Booked for tonight but nobody has checked in, including a guest who is late.
-const isExpected = (r: BoardRoom, day: string) =>
+export const isExpected = (r: BoardRoom, day: string) =>
   r.stay_status === "confirmed" && r.check_out !== day;
 
-const isFree = (r: BoardRoom, day: string) =>
+export const isFree = (r: BoardRoom, day: string) =>
   occupantOf(r) === null && !isExpected(r, day) && !isBlocked(r);
 
 type Filter = "arr" | "out" | "in" | "clean" | "free";
@@ -362,7 +362,17 @@ export function nextCleaningStep(
   return null;
 }
 
-function RoomDialog({
+// Less common moves: skipping a step, undoing one, or signing off a room.
+function otherCleaningStep(
+  status: string,
+): { to: HousekeepingStatus; label: string } | null {
+  if (status === "dirty") return { to: "clean", label: "Mark clean" };
+  if (status === "in_progress") return { to: "dirty", label: "Mark dirty" };
+  if (status === "clean") return { to: "inspected", label: "Mark inspected" };
+  return null;
+}
+
+export function RoomDialog({
   room,
   day,
   onClose,
@@ -376,6 +386,7 @@ function RoomDialog({
   const occupant = occupantOf(room);
   const expected = isExpected(room, day);
   const step = nextCleaningStep(room.housekeeping_status);
+  const other = otherCleaningStep(room.housekeeping_status);
   const free = isFree(room, day);
 
   const setCleaning = (status: HousekeepingStatus) =>
@@ -467,15 +478,27 @@ function RoomDialog({
               {HK_LABEL[room.housekeeping_status] ?? room.housekeeping_status}
             </p>
             {can(auth, "housekeeping", "manage") && (
-              <Button
-                size="sm"
-                variant="outline"
-                disabled={housekeeping.isPending}
-                onClick={() => setCleaning(step?.to ?? "dirty")}
-              >
-                {housekeeping.isPending && <Spinner />}
-                {step?.label ?? "Mark dirty"}
-              </Button>
+              <div className="flex flex-wrap gap-2">
+                {other && (
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    disabled={housekeeping.isPending}
+                    onClick={() => setCleaning(other.to)}
+                  >
+                    {other.label}
+                  </Button>
+                )}
+                <Button
+                  size="sm"
+                  variant="outline"
+                  disabled={housekeeping.isPending}
+                  onClick={() => setCleaning(step?.to ?? "dirty")}
+                >
+                  {housekeeping.isPending && <Spinner />}
+                  {step?.label ?? "Mark dirty"}
+                </Button>
+              </div>
             )}
           </div>
           <ActionError error={housekeeping.error} />
