@@ -81,7 +81,7 @@ export function PaymentReturn({
   error,
   onHome,
 }: {
-  status: "confirming" | "done" | "failed";
+  status: "confirming" | "done" | "failed" | "unknown";
   bookingRef?: string;
   error?: string;
   onHome: () => void;
@@ -115,7 +115,9 @@ export function PaymentReturn({
   return (
     <Panel>
       <h1 className="text-2xl font-semibold tracking-tight">
-        Your payment didn't go through
+        {status === "failed"
+          ? "Your payment didn't go through"
+          : "We couldn't check your payment"}
       </h1>
       <p className="mt-2 text-[15px] text-muted-foreground" role="alert">
         {error ?? "The payment wasn't completed."}

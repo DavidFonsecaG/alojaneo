@@ -24,14 +24,19 @@ export const paymentsTestMode = process.env.PAYMENTS_TEST === "true";
 // a settings change takes effect without a server restart.
 const cache = new Map<string, { sig: string; adapter: PaymentAdapter }>();
 
-// Resolve the active gateway for a hotel from its stored config. A hotel that
-// hasn't enabled + configured a gateway (or whose key can't be decrypted) gets
-// the mock, so dev and unconfigured tenants keep working.
+// The mock says "paid" without charging anyone, so it only runs when asked for
+// by name, in tests or while developing. Never set this in production.
+const mockAllowed = () => process.env.PAYMENTS_MOCK === "true";
+
+// Resolve the active gateway for a hotel from its stored config. Null when the
+// hotel hasn't enabled + configured one (or its key can't be decrypted): then
+// nobody can be charged, so nothing may be recorded as paid.
 export async function getPaymentAdapter(
   hotelId: string,
-): Promise<PaymentAdapter> {
+): Promise<PaymentAdapter | null> {
   const cfg = await getHotelPaymentConfig(hotelId);
   const active = cfg?.enabled && cfg.privateKey ? cfg.provider : "mock";
+  if (active === "mock" && !mockAllowed()) return null;
   const sig = `${active}|${cfg?.publicKey ?? ""}|${cfg?.privateKey ? "k" : ""}`;
 
   const hit = cache.get(hotelId);
@@ -43,8 +48,10 @@ export async function getPaymentAdapter(
     adapter = new PayPhonePaymentAdapter(cfg.privateKey, cfg.publicKey ?? "");
   } else if (active === "kushki" && cfg?.privateKey) {
     adapter = new KushkiPaymentAdapter(cfg.privateKey, cfg.publicKey ?? "");
-  } else {
+  } else if (mockAllowed()) {
     adapter = mock;
+  } else {
+    return null;
   }
 
   cache.set(hotelId, { sig, adapter });

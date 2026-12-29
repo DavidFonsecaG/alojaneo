@@ -48,7 +48,7 @@ const PROVIDERS: Record<
 };
 
 // How much guests pay when they book online, and the company that charges
-// their card. One form, because neither does anything without the other.
+// their card. One form, because a deposit needs a company to charge it.
 export function PaymentSettings({
   onDirtyChange,
 }: {
@@ -99,7 +99,7 @@ export function PaymentSettings({
   const dirty = policyDirty || gatewayDirty;
   useEffect(() => onDirtyChange(dirty), [dirty, onDirtyChange]);
 
-  const company = PROVIDERS[provider]; // undefined in test mode
+  const company = PROVIDERS[provider]; // undefined for "mock": none chosen
   // A saved key belongs to the company it was saved for.
   const hasSavedKey = !!g?.hasPrivateKey && provider === g.provider;
   const charges =
@@ -181,7 +181,7 @@ export function PaymentSettings({
     <>
       <div className="setup-button-space min-h-0 flex-1 overflow-y-auto">
         {/* What the choices below add up to. Without a working gateway the
-            API settles deposits in test mode, so say that plainly. */}
+            API collects nothing, whatever the deposit says. */}
         <p
           className={cn(
             "mx-4 mt-4 rounded-2xl px-4 py-3 text-sm sm:mx-6 sm:mt-6",
@@ -200,10 +200,10 @@ export function PaymentSettings({
           ) : (
             <>
               <strong className="font-semibold">
-                No card is charged, but bookings will show {amount} as paid.
+                Guests can't pay {amount} online yet.
               </strong>{" "}
-              Connect Kushki or PayPhone below, or choose “Nothing” until you
-              do.
+              Connect Kushki or PayPhone below. Until then, they book without
+              paying and pay everything at the hotel.
             </>
           )}
         </p>
@@ -272,7 +272,7 @@ export function PaymentSettings({
                 setPrivateKey("");
               }}
             >
-              <option value="mock">Test mode (no real charges)</option>
+              <option value="mock">None</option>
               <option value="kushki">Kushki</option>
               <option value="payphone">PayPhone</option>
             </Select>
@@ -313,12 +313,14 @@ export function PaymentSettings({
             </>
           )}
 
-          <Checkbox
-            id="pay-enabled"
-            checked={enabled}
-            onChange={setEnabled}
-            label="Take card payments on the booking page"
-          />
+          {company && (
+            <Checkbox
+              id="pay-enabled"
+              checked={enabled}
+              onChange={setEnabled}
+              label="Take card payments on the booking page"
+            />
+          )}
 
           {company && provider === g.provider && g.webhookUrl && (
             <div className="space-y-1.5">

@@ -10,12 +10,17 @@ export async function reconcileHotelPayments(
   hotelId: string,
   olderThanMinutes = 15,
 ): Promise<{ checked: number; settled: number }> {
+  // Only the gateway that took a payment can say what became of it.
+  const adapter = await getPaymentAdapter(hotelId);
+  if (!adapter) return { checked: 0, settled: 0 };
+
   const pending = await withTenant(
     hotelId,
     (tx) => tx`
       select client_tx_id, provider_tx_id
       from payments
       where status = 'pending' and kind = 'charge'
+        and provider = ${adapter.name}
         and client_tx_id is not null
         and created_at < now() - make_interval(mins => ${olderThanMinutes})
       order by created_at
@@ -24,7 +29,6 @@ export async function reconcileHotelPayments(
   );
   if (pending.length === 0) return { checked: 0, settled: 0 };
 
-  const adapter = await getPaymentAdapter(hotelId);
   let settled = 0;
   for (const p of pending) {
     const result = await adapter.getStatus({

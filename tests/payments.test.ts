@@ -1,5 +1,6 @@
-import { describe, it, expect, beforeAll } from "vitest";
+import { describe, it, expect, beforeAll, beforeEach } from "vitest";
 import { buildApp } from "../apps/api/src/index.js";
+import { reconcileHotelPayments } from "../apps/api/src/payments/reconcile.js";
 import { signupHotel } from "./helpers.js";
 import type { FastifyInstance } from "fastify";
 
@@ -19,6 +20,7 @@ describe("payments: deposits, ledger, refunds", () => {
   const auth = () => ({ authorization: `Bearer ${token}` });
 
   beforeAll(async () => {
+    process.env.PAYMENTS_MOCK = "true";
     app = buildApp();
     await app.ready();
     const ts = Date.now();
@@ -290,5 +292,146 @@ describe("payments: deposits, ledger, refunds", () => {
     expect(body.payment.status).toBe("none");
     expect(body.payment.amountCents).toBe(0);
     expect(body.payment.balanceDueCents).toBe(total);
+  });
+});
+
+// Production never allows the mock. A hotel that asks for a deposit but has no
+// gateway connected must not end up with payments nobody made.
+describe("payments: no gateway connected", () => {
+  let app: FastifyInstance;
+  let hotelId: string;
+  let hotelSlug: string;
+  let roomTypeId: string;
+  let ratePlanId: string;
+  let headers: { authorization: string };
+  const total = 20000; // 2 nights
+
+  const call = async (
+    method: "GET" | "POST" | "PUT" | "PATCH",
+    url: string,
+    payload?: object,
+  ) => {
+    const res = await app.inject({ method, url, headers, payload });
+    return { status: res.statusCode, body: JSON.parse(res.body) };
+  };
+  const book = (email: string) =>
+    call("POST", `/public/${hotelSlug}/bookings`, {
+      guest: { firstName: "Sam", lastName: "Guest", email },
+      rooms: [{ roomTypeId, ratePlanId }],
+      checkIn: "2027-04-10",
+      checkOut: "2027-04-12",
+    });
+  const ledger = async (reservationId: string) =>
+    (await call("GET", `/payments?reservationId=${reservationId}`)).body;
+
+  beforeAll(async () => {
+    app = buildApp();
+    await app.ready();
+    const signup = await signupHotel(app, {
+      hotelName: "No Gateway Hotel",
+      email: `no-gateway-${Date.now()}@test.com`,
+      password: "password123",
+    });
+    headers = { authorization: `Bearer ${signup.token}` };
+    hotelId = signup.hotel.id;
+    hotelSlug = signup.hotel.slug;
+    roomTypeId = (
+      await call("POST", "/room-types", { name: "Std", maxOccupancy: 2 })
+    ).body.id;
+    for (const roomNumber of ["1", "2", "3"]) {
+      await call("POST", "/rooms", { roomTypeId, roomNumber });
+    }
+    ratePlanId = (
+      await call("POST", "/rate-plans", {
+        roomTypeId,
+        name: "Web",
+        baseRateCents: total / 2,
+      })
+    ).body.id;
+    const dep = await call("PATCH", "/hotel/settings", {
+      depositPolicyType: "percentage",
+      depositPercentage: 30,
+    });
+    expect(dep.status).toBe(200);
+  });
+
+  beforeEach(() => {
+    delete process.env.PAYMENTS_MOCK;
+  });
+
+  it("books without recording a payment, all due at the hotel", async () => {
+    const res = await book(`unpaid-${Date.now()}@example.com`);
+    expect(res.status).toBe(201);
+    expect(res.body.payment).toMatchObject({
+      status: "none",
+      amountCents: 0,
+      balanceDueCents: total,
+    });
+    expect(await ledger(res.body.reservationId)).toEqual([]);
+  });
+
+  it("doesn't tell guests they'll pay a deposit", async () => {
+    const { body } = await call("GET", `/public/${hotelSlug}`);
+    expect(body.deposit.type).toBe("none");
+    expect(body.payment).toMatchObject({ enabled: false, tokenRequired: false });
+  });
+
+  it("treats a gateway without its private key as not connected", async () => {
+    await call("PUT", "/hotel/payment-settings", {
+      provider: "kushki",
+      publicKey: "pub",
+      enabled: true,
+    });
+    const info = await call("GET", `/public/${hotelSlug}`);
+    expect(info.body.deposit.type).toBe("none");
+    const res = await book(`nokey-${Date.now()}@example.com`);
+    expect(res.status).toBe(201);
+    expect(res.body.payment.status).toBe("none");
+    expect(await ledger(res.body.reservationId)).toEqual([]);
+  });
+
+  it("never settles a pending payment its gateway didn't confirm", async () => {
+    // Start a payment that needs the guest to come back…
+    process.env.PAYMENTS_MOCK = "true";
+    const settings = await call("PUT", "/hotel/payment-settings", {
+      provider: "mock",
+      enabled: true,
+    });
+    const { body } = await book(`redirect-${Date.now()}@example.com`);
+    expect(body.payment.status).toBe("pending");
+    const clientTxId = body.payment.transactionId as string;
+    const confirm = () =>
+      call(
+        "POST",
+        `/public/${hotelSlug}/reservations/${body.reservationId}/confirm-payment`,
+        { clientTxId },
+      );
+
+    // …then disconnect the gateway before they do.
+    delete process.env.PAYMENTS_MOCK;
+    expect((await confirm()).status).toBe(503);
+    const hook = new URL(settings.body.webhookUrl).pathname;
+    expect((await call("POST", hook, { clientTxId })).status).toBe(503);
+    expect(await reconcileHotelPayments(hotelId, 0)).toEqual({
+      checked: 0,
+      settled: 0,
+    });
+
+    // Another gateway can't vouch for it either.
+    await call("PUT", "/hotel/payment-settings", {
+      provider: "kushki",
+      publicKey: "pub",
+      privateKey: "test-key",
+      enabled: true,
+    });
+    const info = await call("GET", `/public/${hotelSlug}`);
+    expect(info.body.deposit).toEqual({ type: "percentage", percentage: 30 });
+    expect(info.body.payment.tokenRequired).toBe(true);
+    expect((await confirm()).status).toBe(503);
+    expect((await reconcileHotelPayments(hotelId, 0)).checked).toBe(0);
+
+    const rows = await ledger(body.reservationId);
+    expect(rows).toHaveLength(1);
+    expect(rows[0].status).toBe("pending");
   });
 });

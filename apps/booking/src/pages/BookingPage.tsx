@@ -117,7 +117,7 @@ export function BookingPage() {
   // Return hop from a gateway's hosted checkout (?pay_return=<reservationId>):
   // confirm the payment and show the outcome.
   const [returnState, setReturnState] = useState<{
-    status: "confirming" | "done" | "failed";
+    status: "confirming" | "done" | "failed" | "unknown";
     bookingRef?: string;
     error?: string;
   }>({ status: "confirming" });
@@ -138,11 +138,14 @@ export function BookingPage() {
       .catch((e) => {
         if (alive)
           setReturnState({
-            status: "failed",
+            // Only a 402 means it was declined. After anything else the guest
+            // may have paid, so don't send them off to pay twice.
+            status:
+              e instanceof ApiError && e.status === 402 ? "failed" : "unknown",
             error:
-              e instanceof ApiError
+              e instanceof ApiError && [402, 409, 503].includes(e.status)
                 ? e.message
-                : "Payment could not be confirmed.",
+                : "Check your email for a confirmation, or contact the hotel before you pay again.",
           });
       });
     return () => {

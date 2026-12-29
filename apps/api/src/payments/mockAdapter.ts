@@ -11,7 +11,8 @@ import type {
 
 const delay = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
-// A stand-in gateway for local dev and tests. It settles instantly, with
+// A stand-in gateway for local dev and tests, used only with PAYMENTS_MOCK=true
+// (see index.ts). It charges nobody and settles instantly, with
 // deterministic hooks so the decline and redirect paths stay testable without
 // a real card:
 //   • customerEmail containing "decline" (or amount 666) → declined

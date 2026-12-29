@@ -15,7 +15,7 @@ export interface HotelInfo {
   // Payment gateway (public bits only). tokenRequired = collect a card and
   // tokenise it client-side before booking (Kushki embedded flow).
   payment: {
-    provider: string;
+    provider: string | null; // null: this hotel can't charge cards
     publicKey: string | null;
     enabled: boolean;
     tokenRequired: boolean;
