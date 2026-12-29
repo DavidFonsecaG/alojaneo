@@ -129,6 +129,8 @@ export async function dashboardRoutes(app: FastifyInstance) {
       // (in-house / arriving / due-out / dirty / free) from these fields.
       // `occupant_*` is whoever is checked in right now, which on a turnover (or
       // an overstay) is not the stay above: the room isn't free until they leave.
+      // The ids let the board act on a stay; `next_check_in` says how long a
+      // free room stays free.
       const roomBoard = await tx`
         select
           rm.id as room_id,
@@ -136,16 +138,32 @@ export async function dashboardRoutes(app: FastifyInstance) {
           rm.floor,
           rt.name as room_type_name,
           rm.housekeeping_status,
+          rm.status as room_status,
           s.status as stay_status,
+          s.reservation_id,
+          s.reservation_room_id,
           to_char(s.check_in, 'YYYY-MM-DD') as check_in,
           to_char(s.check_out, 'YYYY-MM-DD') as check_out,
+          s.first_name as guest_first_name,
           s.last_name as guest_last_name,
+          o.reservation_id as occupant_reservation_id,
+          o.reservation_room_id as occupant_reservation_room_id,
+          o.first_name as occupant_first_name,
           o.last_name as occupant_last_name,
-          to_char(o.check_out, 'YYYY-MM-DD') as occupant_check_out
+          to_char(o.check_in, 'YYYY-MM-DD') as occupant_check_in,
+          to_char(o.check_out, 'YYYY-MM-DD') as occupant_check_out,
+          (select to_char(min(rr.check_in), 'YYYY-MM-DD')
+             from reservation_rooms rr
+             where rr.room_id = rm.id
+               and rr.status = 'confirmed'
+               and rr.check_in > ${today}
+          ) as next_check_in
         from rooms rm
         join room_types rt on rt.id = rm.room_type_id
         left join lateral (
-          select rr.status, rr.check_in, rr.check_out, g.last_name
+          select rr.status, rr.check_in, rr.check_out,
+            rr.reservation_id, rr.id as reservation_room_id,
+            g.first_name, g.last_name
           from reservation_rooms rr
           join reservations r on r.id = rr.reservation_id
           join guests g on g.id = r.guest_id
@@ -156,7 +174,9 @@ export async function dashboardRoutes(app: FastifyInstance) {
           limit 1
         ) s on true
         left join lateral (
-          select rr.check_out, g.last_name
+          select rr.check_in, rr.check_out,
+            rr.reservation_id, rr.id as reservation_room_id,
+            g.first_name, g.last_name
           from reservation_rooms rr
           join reservations r on r.id = rr.reservation_id
           join guests g on g.id = r.guest_id

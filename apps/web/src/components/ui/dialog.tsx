@@ -163,7 +163,7 @@ export function Dialog({
           <button
             onClick={onClose}
             className={cn(
-              "text-muted-foreground hover:text-foreground",
+              "-m-2 rounded-lg p-2 text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
               headerAccent && "text-white/80 hover:text-white",
             )}
             aria-label="Close"

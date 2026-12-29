@@ -16,12 +16,23 @@ import {
 } from "lucide-react";
 import { PageHeader } from "../components/Layout";
 import { GettingStarted } from "../components/GettingStarted";
+import {
+  ActionError,
+  RoomBoard,
+  isArriving,
+  needsCleaning,
+  nextCleaningStep,
+  occupantOf,
+} from "../components/RoomBoard";
 import { LoadError, StaleNotice } from "../components/States";
 import { StatusBadge } from "../components/StatusBadge";
 import { Button } from "../components/ui/button";
 import { CenteredSpinner, Spinner } from "../components/ui/spinner";
+import { useAuth } from "../lib/auth";
 import { useDashboard, useOccupancy } from "../lib/dashboard";
+import { can } from "../lib/permissions";
 import { useUpdateRoomStatus } from "../lib/reservations";
+import { useUpdateHousekeeping } from "../lib/setup";
 import { useUiPrefs } from "../lib/prefs";
 import { parseApiDate, toApiDate, formatMoney } from "../lib/format";
 import { cn } from "../lib/utils";
@@ -195,7 +206,11 @@ export function DashboardPage() {
 
       {/* Today's work, in cards of similar height */}
       <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-3">
-        <ArrivalsCard rows={arrivals} loading={loading} />
+        <ArrivalsCard
+          rows={arrivals}
+          board={data?.roomBoard ?? []}
+          loading={loading}
+        />
         <DeparturesCard rows={departures} loading={loading} />
         <Housekeeping board={data?.roomBoard ?? []} loading={loading} />
       </div>
@@ -314,179 +329,12 @@ function OccupancyRing({ pct }: { pct: number }) {
   );
 }
 
-// ── Room board ───────────────────────────────────────────────────────
-type BoardState = "in" | "arr" | "out" | "gone" | "dirty" | "free";
-
-const BOARD_STYLES: Record<
-  BoardState,
-  { label: string; chip: string; dot: string }
-> = {
-  in: { label: "In-house", chip: "bg-emerald-50 text-emerald-700", dot: "bg-emerald-500" },
-  arr: { label: "Arriving", chip: "bg-blue-50 text-blue-700", dot: "bg-blue-500" },
-  out: { label: "Due out", chip: "bg-amber-50 text-amber-700", dot: "bg-amber-500" },
-  gone: { label: "Checked out", chip: "bg-slate-100 text-slate-500", dot: "bg-slate-400" },
-  dirty: { label: "Dirty", chip: "bg-orange-50 text-orange-700 ring-1 ring-inset ring-orange-200", dot: "bg-orange-400" },
-  free: { label: "Free", chip: "bg-card text-muted-foreground ring-1 ring-inset ring-border", dot: "bg-slate-300" },
-};
-
-// Whoever is physically in the room decides its state; a booking that hasn't
-// checked in yet never makes a room read as in-house.
-function boardState(r: DashboardRoomBoardItem, day: string): BoardState {
-  if (r.occupant_last_name != null) {
-    return r.occupant_check_out != null && r.occupant_check_out <= day
-      ? "out"
-      : "in";
-  }
-  // Only reached with an API that does not send the occupant fields yet.
-  if (r.stay_status === "checked_in") return r.check_out === day ? "out" : "in";
-  if (r.stay_status === "confirmed") return "arr";
-  if (r.stay_status === "checked_out") return "gone";
-  return r.housekeeping_status === "dirty" ? "dirty" : "free";
-}
-
-// The guest due in today while someone else is still in the room.
-function nextGuest(r: DashboardRoomBoardItem, day: string): string | null {
-  return r.occupant_last_name != null &&
-    r.stay_status === "confirmed" &&
-    r.check_in === day
-    ? r.guest_last_name
-    : null;
-}
-
-// Cleaning still to do, whatever the booking state.
-function cleaningNote(r: DashboardRoomBoardItem): string | null {
-  if (r.housekeeping_status === "dirty") return "Dirty";
-  if (r.housekeeping_status === "in_progress") return "Cleaning";
-  return null;
-}
-
-function RoomBoard({
-  board,
-  loading,
-}: {
-  board: DashboardRoomBoardItem[];
-  loading: boolean;
-}) {
-  const day = today();
-  // Preserve the server's room-type order while grouping.
-  const groups: { type: string; rooms: DashboardRoomBoardItem[] }[] = [];
-  for (const r of board) {
-    let g = groups.find((x) => x.type === r.room_type_name);
-    if (!g) {
-      g = { type: r.room_type_name, rooms: [] };
-      groups.push(g);
-    }
-    g.rooms.push(r);
-  }
-
-  const legend: BoardState[] = ["in", "arr", "out", "dirty", "free"];
-
-  return (
-    <Card delay="0.24s" className="p-4 sm:p-5">
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <h2 className="text-base font-semibold">Room board · today</h2>
-        <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground">
-          {legend.map((s) => (
-            <span key={s} className="inline-flex items-center gap-1.5">
-              <span className={cn("h-2 w-2 rounded-sm", BOARD_STYLES[s].dot)} />
-              {BOARD_STYLES[s].label}
-            </span>
-          ))}
-        </div>
-      </div>
-
-      {loading ? (
-        <div className="flex h-40 items-center justify-center">
-          <CenteredSpinner />
-        </div>
-      ) : groups.length === 0 ? (
-        <p className="py-10 text-center text-sm text-muted-foreground">
-          No rooms yet. Add rooms to see the board.
-        </p>
-      ) : (
-        <div
-          className={cn(
-            "mt-4 grid gap-x-6 gap-y-5",
-            groups.length > 1 && "md:grid-cols-2",
-            groups.length > 2 && "xl:grid-cols-3",
-          )}
-        >
-          {groups.map((g) => (
-            <div
-              key={g.type}
-              // A very large type would tower over its neighbours in one column.
-              className={cn("min-w-0", g.rooms.length > 15 && "col-span-full")}
-            >
-              <div className="mb-1.5 text-sm font-semibold">
-                {g.type}
-                <span className="ml-1 font-normal text-muted-foreground">
-                  · {g.rooms.length}
-                </span>
-              </div>
-              <div className="flex flex-wrap gap-1.5">
-                {g.rooms.map((r) => {
-                  const st = boardState(r, day);
-                  const next = nextGuest(r, day);
-                  const cleaning = cleaningNote(r);
-                  const sub =
-                    st === "free"
-                      ? cleaning
-                        ? null
-                        : "free"
-                      : st === "dirty"
-                        ? null
-                        : (r.occupant_last_name ?? r.guest_last_name);
-                  return (
-                    <div
-                      key={r.room_id}
-                      title={[
-                        `Room ${r.room_number}`,
-                        BOARD_STYLES[st].label,
-                        sub !== "free" && sub,
-                        next && `${next} arriving today`,
-                        st !== "dirty" && cleaning,
-                      ]
-                        .filter(Boolean)
-                        .join(" · ")}
-                      className={cn(
-                        "min-w-[3.25rem] max-w-[7rem] rounded-lg px-2 py-1 text-center text-xs font-semibold transition-transform hover:-translate-y-px",
-                        BOARD_STYLES[st].chip,
-                      )}
-                    >
-                      {r.room_number}
-                      {sub && (
-                        <span className="mt-0.5 block truncate text-[11px] font-medium">
-                          {sub}
-                        </span>
-                      )}
-                      {next && (
-                        <span className="mt-0.5 block truncate text-[11px] font-medium text-blue-700">
-                          then {next}
-                        </span>
-                      )}
-                      {cleaning && (
-                        <span className="mt-0.5 block text-[11px] font-semibold text-orange-700">
-                          {cleaning}
-                        </span>
-                      )}
-                    </div>
-                  );
-                })}
-              </div>
-            </div>
-          ))}
-        </div>
-      )}
-    </Card>
-  );
-}
-
 // ── Housekeeping ─────────────────────────────────────────────────────
-const HK_META: { key: string; label: string; bar: string; dot: string }[] = [
-  { key: "clean", label: "Clean", bar: "bg-emerald-500", dot: "bg-emerald-500" },
-  { key: "dirty", label: "Dirty", bar: "bg-orange-400", dot: "bg-orange-400" },
-  { key: "in_progress", label: "In progress", bar: "bg-blue-500", dot: "bg-blue-500" },
-  { key: "inspected", label: "Inspected", bar: "bg-slate-400", dot: "bg-slate-400" },
+const HK_META: { key: string; label: string; bar: string }[] = [
+  { key: "dirty", label: "Dirty", bar: "bg-orange-400" },
+  { key: "in_progress", label: "Cleaning", bar: "bg-blue-500" },
+  { key: "clean", label: "Clean", bar: "bg-emerald-500" },
+  { key: "inspected", label: "Inspected", bar: "bg-violet-500" },
 ];
 
 function Housekeeping({
@@ -496,54 +344,118 @@ function Housekeeping({
   board: DashboardRoomBoardItem[];
   loading: boolean;
 }) {
-  const counts: Record<string, number> = {
-    clean: 0,
-    dirty: 0,
-    in_progress: 0,
-    inspected: 0,
-  };
-  for (const r of board) {
-    if (r.housekeeping_status in counts) counts[r.housekeeping_status]++;
-  }
+  const day = today();
+  const count = (key: string) =>
+    board.filter((r) => r.housekeeping_status === key).length;
   const total = board.length || 1;
+  // Rooms with a guest on the way come first.
+  const toClean = board
+    .filter(needsCleaning)
+    .sort(
+      (a, b) =>
+        Number(isArriving(b, day)) - Number(isArriving(a, day)) ||
+        a.room_number.localeCompare(b.room_number, undefined, { numeric: true }),
+    );
 
   return (
     <Card delay="0.3s" className="p-4 sm:p-5 md:col-span-2 xl:col-span-1">
       <div className="flex items-center justify-between">
-        <h2 className="text-base font-semibold">Housekeeping</h2>
-        <span className="text-xs text-muted-foreground">{board.length} rooms</span>
+        <h2 className="text-base font-semibold">To clean</h2>
+        <Link
+          to="/housekeeping"
+          aria-label={`${toClean.length} rooms to clean, open housekeeping`}
+          className="text-sm font-medium text-blue-600 hover:underline"
+        >
+          {toClean.length}
+        </Link>
       </div>
       {loading ? (
-        <div className="flex h-24 items-center justify-center">
+        <div className="flex h-28 items-center justify-center">
           <CenteredSpinner />
         </div>
       ) : (
         <>
-          <div className="mt-3 flex h-3 overflow-hidden rounded-full bg-muted">
+          <div className="mt-3 flex h-2 overflow-hidden rounded-full bg-muted">
             {HK_META.map((m) =>
-              counts[m.key] > 0 ? (
+              count(m.key) > 0 ? (
                 <div
                   key={m.key}
                   className={cn("h-full origin-left animate-grow-x", m.bar)}
-                  style={{ width: `${(100 * counts[m.key]) / total}%` }}
+                  style={{ width: `${(100 * count(m.key)) / total}%` }}
                 />
               ) : null,
             )}
           </div>
-          <div className="mt-3 divide-y divide-border">
+          <div className="mt-2 flex flex-wrap gap-x-3 gap-y-1 text-xs text-muted-foreground">
             {HK_META.map((m) => (
-              <div key={m.key} className="flex items-center justify-between py-2 text-sm">
-                <span className="flex items-center gap-2 text-muted-foreground">
-                  <span className={cn("h-2 w-2 rounded-sm", m.dot)} />
-                  {m.label}
-                </span>
-                <span className="font-semibold tabular-nums">{counts[m.key]}</span>
-              </div>
+              <span key={m.key} className="inline-flex items-center gap-1.5">
+                <span className={cn("h-2 w-2 rounded-full", m.bar)} />
+                {m.label} <span className="tabular-nums">{count(m.key)}</span>
+              </span>
             ))}
           </div>
+          {board.length > 0 && toClean.length === 0 ? (
+            <p className="py-6 text-center text-sm text-muted-foreground">
+              Every room is clean.
+            </p>
+          ) : (
+            <RailList
+              rows={toClean}
+              limit={4}
+              isPending={(r) => isArriving(r, day)}
+              pendingLabel="with a guest arriving"
+              renderRow={(r) => <CleaningRow key={r.room_id} room={r} day={day} />}
+            />
+          )}
         </>
       )}
     </Card>
+  );
+}
+
+function CleaningRow({
+  room,
+  day,
+}: {
+  room: DashboardRoomBoardItem;
+  day: string;
+}) {
+  const auth = useAuth();
+  const update = useUpdateHousekeeping();
+  const step = nextCleaningStep(room.housekeeping_status);
+  const arriving = isArriving(room, day);
+  return (
+    <li className="py-2.5">
+      <div className="flex min-h-9 items-center gap-3">
+        <div className="min-w-0 flex-1">
+          <div className="truncate text-sm font-medium">
+            Room {room.room_number}
+          </div>
+          <div
+            className={cn(
+              "truncate text-xs",
+              arriving ? "font-medium text-amber-800" : "text-muted-foreground",
+            )}
+          >
+            {arriving
+              ? `${room.guest_last_name} arrives today`
+              : room.room_type_name}
+          </div>
+        </div>
+        {step && can(auth, "housekeeping", "manage") && (
+          <Button
+            size="sm"
+            variant="outline"
+            disabled={update.isPending}
+            onClick={() => update.mutate({ id: room.room_id, status: step.to })}
+          >
+            {update.isPending && <Spinner />}
+            {step.label}
+          </Button>
+        )}
+      </div>
+      <ActionError error={update.error} />
+    </li>
   );
 }
 
@@ -554,49 +466,54 @@ function RailRow({
   sub,
   status,
   action,
+  error = null,
 }: {
   first: string;
   last: string;
-  sub: string;
+  sub: ReactNode;
   status: ReservationRoomStatus;
   action?: ReactNode;
+  error?: Error | null;
 }) {
   return (
-    <li className="flex items-center gap-3 py-2.5">
-      <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-blue-500/10 text-xs font-semibold text-blue-600">
-        {initials(first, last)}
-      </span>
-      <div className="min-w-0 flex-1">
-        <div className="truncate text-sm font-medium">
-          {first} {last}
+    <li className="py-2.5">
+      <div className="flex items-center gap-3">
+        <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-blue-500/10 text-xs font-semibold text-blue-600">
+          {initials(first, last)}
+        </span>
+        <div className="min-w-0 flex-1">
+          <div className="truncate text-sm font-medium">
+            {first} {last}
+          </div>
+          <div className="truncate text-xs text-muted-foreground">{sub}</div>
         </div>
-        <div className="truncate text-xs text-muted-foreground">{sub}</div>
+        {action ?? <StatusBadge status={status} />}
       </div>
-      {action ?? <StatusBadge status={status} />}
+      <ActionError error={error} />
     </li>
   );
 }
 
 // Long lists start short so one busy card doesn't stretch the whole row. The
 // button says how much of the hidden part still needs doing.
-const RAIL_ROWS = 5;
-
-function RailList<T extends { reservation_room_id: string }>({
+function RailList<T>({
   rows,
+  limit = 5,
   isPending,
   pendingLabel,
   renderRow,
 }: {
   rows: T[];
+  limit?: number;
   isPending: (row: T) => boolean;
   pendingLabel: string;
   renderRow: (row: T) => ReactNode;
 }) {
   const [expanded, setExpanded] = useState(false);
   // Never hide a single row: the button would take the same space.
-  const collapsible = rows.length > RAIL_ROWS + 1;
-  const visible = collapsible && !expanded ? rows.slice(0, RAIL_ROWS) : rows;
-  const hidden = rows.slice(RAIL_ROWS);
+  const collapsible = rows.length > limit + 1;
+  const visible = collapsible && !expanded ? rows.slice(0, limit) : rows;
+  const hidden = rows.slice(limit);
   const pending = hidden.filter(isPending).length;
   return (
     <>
@@ -620,9 +537,11 @@ function RailList<T extends { reservation_room_id: string }>({
 
 function ArrivalsCard({
   rows,
+  board,
   loading,
 }: {
   rows: DashboardArrival[];
+  board: DashboardRoomBoardItem[];
   loading: boolean;
 }) {
   return (
@@ -646,21 +565,54 @@ function ArrivalsCard({
           rows={rows}
           isPending={(r) => r.status === "confirmed"}
           pendingLabel="to check in"
-          renderRow={(r) => <ArrivalRow key={r.reservation_room_id} arrival={r} />}
+          renderRow={(r) => (
+            <ArrivalRow
+              key={r.reservation_room_id}
+              arrival={r}
+              room={board.find((b) => b.room_number === r.room_number)}
+            />
+          )}
         />
       )}
     </Card>
   );
 }
 
-function ArrivalRow({ arrival }: { arrival: DashboardArrival }) {
+// Why a room isn't ready for the guest who is about to walk in.
+function notReady(room: DashboardRoomBoardItem | undefined): string | null {
+  if (!room) return null;
+  const occupant = occupantOf(room);
+  if (occupant) return `${occupant} still in room`;
+  if (room.housekeeping_status === "dirty") return "Needs cleaning";
+  if (room.housekeeping_status === "in_progress") return "Being cleaned";
+  return null;
+}
+
+function ArrivalRow({
+  arrival,
+  room,
+}: {
+  arrival: DashboardArrival;
+  room: DashboardRoomBoardItem | undefined;
+}) {
   const mutation = useUpdateRoomStatus(arrival.reservation_id);
   const canCheckIn = arrival.status === "confirmed";
+  const problem = canCheckIn ? notReady(room) : null;
   return (
     <RailRow
       first={arrival.first_name}
       last={arrival.last_name}
-      sub={`Room ${arrival.room_number} · ${arrival.room_type_name}`}
+      sub={
+        <>
+          Room {arrival.room_number} ·{" "}
+          {problem ? (
+            <span className="font-medium text-amber-800">{problem}</span>
+          ) : (
+            arrival.room_type_name
+          )}
+        </>
+      }
+      error={mutation.error}
       status={arrival.status}
       action={
         canCheckIn ? (
@@ -728,6 +680,7 @@ function DepartureRow({ departure }: { departure: DashboardDeparture }) {
       last={departure.last_name}
       sub={`Room ${departure.room_number} · ${departure.room_type_name}`}
       status={departure.status}
+      error={mutation.error}
       action={
         canCheckOut ? (
           <Button

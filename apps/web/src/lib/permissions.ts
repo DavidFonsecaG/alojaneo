@@ -31,3 +31,17 @@ export const PERMISSION_MODULES: PermModule[] = [
   { key: "users", label: "Users", actions: VIEW_MANAGE },
   { key: "settings", label: "Settings", actions: VIEW_MANAGE },
 ];
+
+// Whether to offer an action. The API enforces the same rule (admins bypass);
+// if this session has no permissions loaded, offer it and let the API decide.
+export function can(
+  auth: {
+    user: { role: string } | null;
+    permissions: Record<string, Record<string, boolean>> | null;
+  },
+  module: string,
+  action: string,
+): boolean {
+  if (auth.user?.role === "admin" || !auth.permissions) return true;
+  return !!auth.permissions[module]?.[action];
+}
