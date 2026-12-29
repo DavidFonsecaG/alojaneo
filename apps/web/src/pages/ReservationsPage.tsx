@@ -108,7 +108,7 @@ export function ReservationsPage() {
         }
       />
 
-      <div className="flex min-h-0 flex-1 flex-col overflow-hidden rounded-3xl bg-card shadow-card">
+      <div className="flex min-h-0 flex-1 flex-col overflow-hidden rounded-3xl bg-card shadow-panel">
         {/* Header bar — a separate container from the scrolling body (like the
             Calendar card) so the scrollbar lives only in the rows below. */}
         <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border px-4 py-3">

@@ -124,7 +124,7 @@ export function DashboardPage() {
           title="Dashboard"
           description="Today at your hotel, at a glance."
         />
-        <div className="rounded-3xl bg-card shadow-card">
+        <div className="rounded-3xl bg-card shadow-panel">
           <LoadError
             title="Couldn't load today's dashboard"
             body="Arrivals, departures and room status aren't available right now. Check your connection and try again."
@@ -193,17 +193,15 @@ export function DashboardPage() {
         />
       </div>
 
-      {/* Main: room board + arrivals/departures rail */}
-      <div className="grid gap-3 lg:grid-cols-[minmax(0,1fr)_360px]">
-        <div className="flex flex-col gap-3">
-          <RoomBoard board={data?.roomBoard ?? []} loading={loading} />
-          <Housekeeping board={data?.roomBoard ?? []} loading={loading} />
-        </div>
-        <div className="flex flex-col gap-3">
-          <ArrivalsCard rows={arrivals} loading={loading} />
-          <DeparturesCard rows={departures} loading={loading} />
-        </div>
+      {/* Today's work, in cards of similar height */}
+      <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-3">
+        <ArrivalsCard rows={arrivals} loading={loading} />
+        <DeparturesCard rows={departures} loading={loading} />
+        <Housekeeping board={data?.roomBoard ?? []} loading={loading} />
       </div>
+
+      {/* The board grows with the hotel, so it gets a row of its own */}
+      <RoomBoard board={data?.roomBoard ?? []} loading={loading} />
 
       {/* Secondary: occupancy trend + activity feed */}
       <div className="grid gap-3 lg:grid-cols-3">
@@ -226,7 +224,7 @@ function Card({
 }) {
   return (
     <div
-      className={cn("animate-fade-up rounded-3xl bg-card shadow-card", className)}
+      className={cn("animate-fade-up rounded-3xl bg-card shadow-panel", className)}
       style={delay ? { animationDelay: delay } : undefined}
     >
       {children}
@@ -406,13 +404,20 @@ function RoomBoard({
           No rooms yet. Add rooms to see the board.
         </p>
       ) : (
-        <div className="mt-2 divide-y divide-border">
+        <div
+          className={cn(
+            "mt-4 grid gap-x-6 gap-y-5",
+            groups.length > 1 && "md:grid-cols-2",
+            groups.length > 2 && "xl:grid-cols-3",
+          )}
+        >
           {groups.map((g) => (
             <div
               key={g.type}
-              className="grid grid-cols-1 gap-2 py-2.5 sm:grid-cols-[180px_1fr] sm:items-center sm:gap-3"
+              // A very large type would tower over its neighbours in one column.
+              className={cn("min-w-0", g.rooms.length > 15 && "col-span-full")}
             >
-              <div className="text-sm font-semibold">
+              <div className="mb-1.5 text-sm font-semibold">
                 {g.type}
                 <span className="ml-1 font-normal text-muted-foreground">
                   · {g.rooms.length}
@@ -437,29 +442,30 @@ function RoomBoard({
                       title={[
                         `Room ${r.room_number}`,
                         BOARD_STYLES[st].label,
+                        sub !== "free" && sub,
                         next && `${next} arriving today`,
                         st !== "dirty" && cleaning,
                       ]
                         .filter(Boolean)
                         .join(" · ")}
                       className={cn(
-                        "min-w-[42px] rounded-lg px-2 py-1 text-center text-xs font-semibold transition-transform hover:-translate-y-px",
+                        "min-w-[3.25rem] max-w-[7rem] rounded-lg px-2 py-1 text-center text-xs font-semibold transition-transform hover:-translate-y-px",
                         BOARD_STYLES[st].chip,
                       )}
                     >
                       {r.room_number}
                       {sub && (
-                        <span className="mt-0.5 block truncate text-[10px] font-medium opacity-80">
+                        <span className="mt-0.5 block truncate text-[11px] font-medium">
                           {sub}
                         </span>
                       )}
                       {next && (
-                        <span className="mt-0.5 block truncate text-[10px] font-medium text-blue-700">
+                        <span className="mt-0.5 block truncate text-[11px] font-medium text-blue-700">
                           then {next}
                         </span>
                       )}
                       {cleaning && (
-                        <span className="mt-0.5 block text-[10px] font-semibold text-orange-700">
+                        <span className="mt-0.5 block text-[11px] font-semibold text-orange-700">
                           {cleaning}
                         </span>
                       )}
@@ -502,7 +508,7 @@ function Housekeeping({
   const total = board.length || 1;
 
   return (
-    <Card delay="0.3s" className="p-4 sm:p-5">
+    <Card delay="0.3s" className="p-4 sm:p-5 md:col-span-2 xl:col-span-1">
       <div className="flex items-center justify-between">
         <h2 className="text-base font-semibold">Housekeeping</h2>
         <span className="text-xs text-muted-foreground">{board.length} rooms</span>
@@ -571,6 +577,47 @@ function RailRow({
   );
 }
 
+// Long lists start short so one busy card doesn't stretch the whole row. The
+// button says how much of the hidden part still needs doing.
+const RAIL_ROWS = 5;
+
+function RailList<T extends { reservation_room_id: string }>({
+  rows,
+  isPending,
+  pendingLabel,
+  renderRow,
+}: {
+  rows: T[];
+  isPending: (row: T) => boolean;
+  pendingLabel: string;
+  renderRow: (row: T) => ReactNode;
+}) {
+  const [expanded, setExpanded] = useState(false);
+  // Never hide a single row: the button would take the same space.
+  const collapsible = rows.length > RAIL_ROWS + 1;
+  const visible = collapsible && !expanded ? rows.slice(0, RAIL_ROWS) : rows;
+  const hidden = rows.slice(RAIL_ROWS);
+  const pending = hidden.filter(isPending).length;
+  return (
+    <>
+      <ul className="mt-1 divide-y divide-border">{visible.map(renderRow)}</ul>
+      {collapsible && (
+        <Button
+          size="sm"
+          variant="ghost"
+          className="mt-1 w-full"
+          aria-expanded={expanded}
+          onClick={() => setExpanded((v) => !v)}
+        >
+          {expanded
+            ? "Show fewer"
+            : `Show ${hidden.length} more${pending ? ` · ${pending} ${pendingLabel}` : ""}`}
+        </Button>
+      )}
+    </>
+  );
+}
+
 function ArrivalsCard({
   rows,
   loading,
@@ -595,11 +642,12 @@ function ArrivalsCard({
           No arrivals today.
         </p>
       ) : (
-        <ul className="mt-1 divide-y divide-border">
-          {rows.map((r) => (
-            <ArrivalRow key={r.reservation_room_id} arrival={r} />
-          ))}
-        </ul>
+        <RailList
+          rows={rows}
+          isPending={(r) => r.status === "confirmed"}
+          pendingLabel="to check in"
+          renderRow={(r) => <ArrivalRow key={r.reservation_room_id} arrival={r} />}
+        />
       )}
     </Card>
   );
@@ -658,11 +706,14 @@ function DeparturesCard({
           No departures today.
         </p>
       ) : (
-        <ul className="mt-1 divide-y divide-border">
-          {rows.map((r) => (
+        <RailList
+          rows={rows}
+          isPending={(r) => r.status === "checked_in"}
+          pendingLabel="to check out"
+          renderRow={(r) => (
             <DepartureRow key={r.reservation_room_id} departure={r} />
-          ))}
-        </ul>
+          )}
+        />
       )}
     </Card>
   );
@@ -710,7 +761,7 @@ function OccupancyCard() {
   const todayStr = today();
 
   return (
-    <Card delay="0.34s" className="p-5 lg:col-span-2">
+    <Card delay="0.34s" className="flex flex-col p-5 lg:col-span-2">
       <div className="flex items-start justify-between gap-4">
         <div>
           <h2 className="text-base font-semibold">Occupancy</h2>
@@ -746,7 +797,7 @@ function OccupancyCard() {
           retrying={occ.isFetching}
         />
       ) : (
-        <div className="mt-6 flex h-56 items-stretch gap-1.5">
+        <div className="mt-6 flex min-h-56 flex-1 items-stretch gap-1.5">
           {series.map((p) => {
             const pct = total
               ? Math.min(100, Math.round((100 * p.occupied) / total))

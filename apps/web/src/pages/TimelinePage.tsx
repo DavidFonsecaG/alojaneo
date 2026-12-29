@@ -274,7 +274,7 @@ export function TimelinePage() {
       )}
 
       {failed ? (
-        <div className="flex flex-1 items-center justify-center rounded-3xl bg-card shadow-card">
+        <div className="flex flex-1 items-center justify-center rounded-3xl bg-card shadow-panel">
           <LoadError
             title="Couldn't load the calendar"
             body="Rooms may be booked for these dates. Check your connection and try again before taking a reservation."
@@ -283,11 +283,11 @@ export function TimelinePage() {
           />
         </div>
       ) : loading ? (
-        <div className="flex flex-1 items-center justify-center rounded-3xl bg-card shadow-card">
+        <div className="flex flex-1 items-center justify-center rounded-3xl bg-card shadow-panel">
           <CenteredSpinner label="Loading calendar…" />
         </div>
       ) : noRooms ? (
-        <div className="flex flex-1 items-center justify-center rounded-3xl bg-card shadow-card">
+        <div className="flex flex-1 items-center justify-center rounded-3xl bg-card shadow-panel">
           <div className="p-8 text-center text-sm text-muted-foreground">
             No rooms yet. Add rooms on the{" "}
             <button
@@ -301,7 +301,7 @@ export function TimelinePage() {
         </div>
       ) : (
         <>
-          <div className="flex min-h-0 flex-1 flex-col overflow-hidden rounded-3xl bg-card shadow-card">
+          <div className="flex min-h-0 flex-1 flex-col overflow-hidden rounded-3xl bg-card shadow-panel">
             {/* Controls — the card header under the title */}
             <div className="flex flex-wrap items-center gap-3 border-b border-border px-4 py-3">
               {/* Search rooms */}

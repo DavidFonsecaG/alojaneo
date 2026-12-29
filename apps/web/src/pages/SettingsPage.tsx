@@ -126,7 +126,7 @@ export function SettingsPage() {
           </div>
         </>
       ) : (
-        <p className="rounded-3xl bg-card p-6 text-sm text-muted-foreground shadow-card">
+        <p className="rounded-3xl bg-card p-6 text-sm text-muted-foreground shadow-panel">
           You need admin access to change property settings.
         </p>
       )}

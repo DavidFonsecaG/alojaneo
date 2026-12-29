@@ -59,10 +59,12 @@ export default {
       },
       boxShadow: {
         // Soft, layered elevation for cards/panels — a quiet lift off the
-        // canvas rather than a hard drop shadow. `card-hover` is for
-        // interactive tiles that rise slightly on hover.
-        card: "0 1px 2px 0 rgb(16 24 40 / 0.06), 0 4px 10px -2px rgb(16 24 40 / 0.10)",
-        "card-hover":
+        // canvas rather than a hard drop shadow, matching the active menu item.
+        // `panel-hover` is for interactive tiles that rise slightly on hover.
+        // Never name a shadow after a colour (`card`): Tailwind would also read
+        // `shadow-card` as "shadow in the card colour" and paint it white.
+        panel: "0 1px 3px 0 rgb(16 24 40 / 0.10), 0 1px 2px -1px rgb(16 24 40 / 0.10)",
+        "panel-hover":
           "0 18px 36px -10px rgb(16 24 40 / 0.22), 0 8px 16px -8px rgb(16 24 40 / 0.14)",
       },
       keyframes: {

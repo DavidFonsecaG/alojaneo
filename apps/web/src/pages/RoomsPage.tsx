@@ -257,7 +257,7 @@ export function RoomsPage() {
 
       {/* Tiles */}
       {rooms.isLoading ? (
-        <div className="flex flex-1 items-center justify-center rounded-3xl bg-card shadow-card">
+        <div className="flex flex-1 items-center justify-center rounded-3xl bg-card shadow-panel">
           <CenteredSpinner label="Loading rooms…" />
         </div>
       ) : rooms.isError ? (
@@ -512,7 +512,7 @@ export function RoomsSetup() {
       </div>
 
       {rooms.isLoading ? (
-        <div className="flex flex-1 items-center justify-center rounded-3xl bg-card shadow-card">
+        <div className="flex flex-1 items-center justify-center rounded-3xl bg-card shadow-panel">
           <CenteredSpinner label="Loading rooms…" />
         </div>
       ) : rooms.isError ? (
@@ -530,7 +530,7 @@ export function RoomsSetup() {
           body="Add your first room with the button above."
         />
       ) : (
-        <div className="flex min-h-0 flex-1 flex-col overflow-hidden rounded-3xl bg-card shadow-card">
+        <div className="flex min-h-0 flex-1 flex-col overflow-hidden rounded-3xl bg-card shadow-panel">
           {/* Column header lives outside the scroll area (like the Calendar
               card) so the scrollbar sits below it, not beside it. The
               scrollbar gutter is reserved on the body and matched with the
@@ -690,7 +690,7 @@ function StatCard({
   valueClass?: string;
 }) {
   return (
-    <div className="flex items-center justify-between rounded-3xl bg-card p-5 shadow-card">
+    <div className="flex items-center justify-between rounded-3xl bg-card p-5 shadow-panel">
       <div>
         <div className="text-[0.8125rem] font-medium text-muted-foreground">
           {label}
@@ -733,7 +733,7 @@ function RoomTile({
       type="button"
       onClick={onOpen}
       className={cn(
-        "group flex flex-col rounded-2xl border border-transparent p-3 text-left shadow-card transition-all duration-200 hover:-translate-y-0.5 hover:shadow-card-hover",
+        "group flex flex-col rounded-2xl border border-transparent p-3 text-left shadow-panel transition-all duration-200 hover:-translate-y-0.5 hover:shadow-panel-hover",
         meta.tile,
       )}
     >

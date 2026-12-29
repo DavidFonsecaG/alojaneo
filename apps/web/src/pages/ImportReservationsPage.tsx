@@ -143,7 +143,7 @@ export function ImportReservationsPage() {
         }
       />
 
-      <div className="flex min-h-0 flex-1 flex-col overflow-y-auto overscroll-contain rounded-3xl bg-card p-4 shadow-card sm:p-6">
+      <div className="flex min-h-0 flex-1 flex-col overflow-y-auto overscroll-contain rounded-3xl bg-card p-4 shadow-panel sm:p-6">
         {stage === "upload" && (
           <UploadStage
             fileRef={fileRef}

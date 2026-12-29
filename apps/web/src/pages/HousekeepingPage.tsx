@@ -139,7 +139,7 @@ export function HousekeepingPage() {
             onClick={() => setFilter((f) => (f === s ? "" : s))}
             aria-pressed={filter === s}
             className={cn(
-              "flex items-center justify-between rounded-3xl bg-card p-5 text-left shadow-card transition-all duration-200 hover:-translate-y-0.5 hover:shadow-card-hover",
+              "flex items-center justify-between rounded-3xl bg-card p-5 text-left shadow-panel transition-all duration-200 hover:-translate-y-0.5 hover:shadow-panel-hover",
               filter === s && "ring-2 ring-primary/20",
             )}
           >
@@ -188,13 +188,13 @@ export function HousekeepingPage() {
       </div>
 
       {rooms.isLoading ? (
-        <div className="flex min-h-[40vh] items-center justify-center rounded-3xl bg-card shadow-card">
+        <div className="flex min-h-[40vh] items-center justify-center rounded-3xl bg-card shadow-panel">
           <CenteredSpinner label="Loading rooms…" />
         </div>
       ) : rooms.isError ? (
         <ErrorBox message={(rooms.error as Error).message} />
       ) : rows.length === 0 ? (
-        <div className="flex min-h-[40vh] flex-col items-center justify-center rounded-3xl bg-card text-center shadow-card">
+        <div className="flex min-h-[40vh] flex-col items-center justify-center rounded-3xl bg-card text-center shadow-panel">
           <Sparkles className="mb-3 h-8 w-8 text-muted-foreground" />
           <p className="font-medium">
             {all.length === 0 ? "No rooms yet" : "Nothing matches"}
@@ -217,7 +217,7 @@ export function HousekeepingPage() {
             return (
               <div
                 key={room.id}
-                className="flex flex-col rounded-2xl bg-card p-4 shadow-card"
+                className="flex flex-col rounded-2xl bg-card p-4 shadow-panel"
               >
                 <div className="flex items-start justify-between gap-2">
                   <div className="min-w-0">
