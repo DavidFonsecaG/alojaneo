@@ -59,7 +59,7 @@ const PAGE = 100; // rows drawn at a time; a long history would freeze the page
 
 const day = (d: string | null) => (d ? d.slice(0, 10) : "");
 
-function viewOf(r: ReservationListItem, today: string): Exclude<View, "all"> {
+export function viewOf(r: ReservationListItem, today: string): Exclude<View, "all"> {
   if (r.status === "cancelled" || r.status === "no_show") return "cancelled";
   if (r.status === "checked_out") return "past";
   if (r.status === "active") return "in-house";
@@ -88,7 +88,7 @@ const sourceLabel = (source: string) => {
 };
 
 // "Mon, Dec 28". The year only appears when it could be mistaken.
-function shortDay(date: string | null): string {
+export function shortDay(date: string | null): string {
   if (!date) return "—";
   const d = parseApiDate(date);
   const far = Math.abs(d.getTime() - Date.now()) > 180 * 86_400_000;
@@ -123,7 +123,7 @@ function shownRooms(r: ReservationListItem): ReservationListRoom[] {
   return live.length > 0 ? live : (r.rooms ?? []);
 }
 
-function roomsLabel(r: ReservationListItem): string {
+export function roomsLabel(r: ReservationListItem): string {
   const rooms = shownRooms(r);
   if (rooms.length === 0) return r.room_count ? plural(r.room_count, "room") : "—";
   const numbers = rooms.map((x) => x.room_number);

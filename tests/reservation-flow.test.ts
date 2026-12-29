@@ -121,6 +121,23 @@ describe("reservation lifecycle through the real API", () => {
     reservationRoom2Id = body.rooms[1].id;
   });
 
+  it("won't delete a guest who has bookings, and says why", async () => {
+    const res = await app.inject({
+      method: "DELETE",
+      url: `/guests/${guestId}`,
+      headers: { authorization: `Bearer ${token}` },
+    });
+    expect(res.statusCode).toBe(409);
+    expect(JSON.parse(res.body).error).toContain("has bookings");
+
+    const still = await app.inject({
+      method: "GET",
+      url: `/guests/${guestId}`,
+      headers: { authorization: `Bearer ${token}` },
+    });
+    expect(still.statusCode).toBe(200);
+  });
+
   it("rejects a reservation where checkOut is before checkIn (per-room validation)", async () => {
     const res = await app.inject({
       method: "POST",

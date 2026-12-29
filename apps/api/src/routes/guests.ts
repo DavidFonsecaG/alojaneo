@@ -96,7 +96,17 @@ export async function guestRoutes(app: FastifyInstance) {
 
     const result = await withTenant(req.hotelId, (tx) =>
       tx`delete from guests where id = ${id} returning id`,
-    );
+    ).catch((err: unknown) => {
+      // Foreign key: their bookings still point at them.
+      if ((err as { code?: string }).code === "23503") return null;
+      throw err;
+    });
+
+    if (result === null) {
+      return reply
+        .code(409)
+        .send({ error: "This guest has bookings, so they can't be deleted." });
+    }
 
     if (result.length === 0) {
       return reply.code(404).send({ error: "Guest not found" });
