@@ -244,11 +244,11 @@ export function Layout() {
       <main className="flex min-w-0 flex-1 flex-col overflow-hidden">
         {/* Top bar — a hamburger on mobile, the portalled page title, and the
             notifications bell. Padded past the notch on phones. */}
-        <header className="flex min-h-[4.25rem] shrink-0 items-center gap-2.5 py-3 pl-3 pr-3 pt-[max(0.75rem,env(safe-area-inset-top))] sm:gap-3 lg:min-h-[4.75rem] lg:pl-5">
+        <header className="flex min-h-[4.25rem] shrink-0 items-center gap-2.5 py-3 pl-3 pr-3 pt-[max(0.75rem,env(safe-area-inset-top))] sm:gap-3 lg:min-h-[4.75rem] lg:pl-6">
           <button
             onClick={() => setMobileOpen(true)}
             aria-label="Open menu"
-            className="flex size-10 shrink-0 items-center justify-center rounded-xl bg-card text-primary shadow-card transition-transform active:scale-95 lg:hidden"
+            className="flex size-10 shrink-0 items-center justify-center rounded-xl bg-card text-primary shadow-panel transition-transform active:scale-95 lg:hidden"
           >
             <Menu className="h-5 w-5" />
           </button>
@@ -259,7 +259,7 @@ export function Layout() {
           <NotificationsBell />
         </header>
         <PageBarContext.Provider value={barSlot}>
-          <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto overscroll-contain px-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] lg:pl-0 lg:pr-3">
+          <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto overscroll-contain px-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] lg:pl-1 lg:pr-3">
             <AnnouncementBanner />
             <Outlet />
           </div>

@@ -137,4 +137,60 @@ describe("dashboard room board + departures", () => {
     expect(body.departingToday[0].last_name).toBe("Tester");
     expect(body.departuresToday).toBe(1);
   });
+
+  it("counts only checked-in guests as in-house, and shows who is in a turnover room", async () => {
+    const dashboard = async () =>
+      JSON.parse(
+        (
+          await app.inject({
+            method: "GET",
+            url: `/dashboard?today=${theDay}`,
+            headers: auth,
+          })
+        ).body,
+      );
+
+    // Two rooms are booked for tonight, but nobody has checked in yet.
+    const before = await dashboard();
+    expect(before.roomStatus.occupied).toBe(2);
+    expect(before.roomStatus.inHouse).toBe(0);
+
+    // 303's departing guest is checked in, and a new guest arrives there today.
+    const leaving = before.departingToday[0];
+    const checkIn = await app.inject({
+      method: "PATCH",
+      url: `/reservation-rooms/${leaving.reservation_room_id}/status`,
+      headers: auth,
+      payload: { status: "checked_in" },
+    });
+    expect(checkIn.statusCode).toBe(200);
+    const next = await app.inject({
+      method: "POST",
+      url: "/guests",
+      headers: auth,
+      payload: { firstName: "Next", lastName: "Arrival" },
+    });
+    const booked = await app.inject({
+      method: "POST",
+      url: "/reservations",
+      headers: auth,
+      payload: {
+        guestId: JSON.parse(next.body).id,
+        rooms: [
+          { roomId: rooms["303"], rateCents: 10000, checkIn: theDay, checkOut: tomorrow },
+        ],
+      },
+    });
+    expect(booked.statusCode).toBe(201);
+
+    const after = await dashboard();
+    expect(after.roomStatus.occupied).toBe(3);
+    expect(after.roomStatus.inHouse).toBe(1);
+    const room = after.roomBoard.find(
+      (r: { room_number: string }) => r.room_number === "303",
+    );
+    expect(room.guest_last_name).toBe("Arrival");
+    expect(room.occupant_last_name).toBe("Tester");
+    expect(room.occupant_check_out).toBe(theDay);
+  });
 });

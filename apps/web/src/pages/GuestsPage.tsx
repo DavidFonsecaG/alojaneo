@@ -71,7 +71,7 @@ export function GuestsPage() {
           }
         />
 
-        <div className="flex min-h-0 flex-1 flex-col overflow-hidden rounded-3xl bg-card shadow-card">
+        <div className="flex min-h-0 flex-1 flex-col overflow-hidden rounded-3xl bg-card shadow-panel">
           {/* Header bar — a separate container from the scrolling rows. */}
           <div className="flex flex-wrap items-center gap-3 border-b border-border px-4 py-3">
             <div className="relative w-full sm:w-auto">

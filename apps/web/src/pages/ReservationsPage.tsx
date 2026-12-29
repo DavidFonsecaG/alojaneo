@@ -108,7 +108,7 @@ export function ReservationsPage() {
         }
       />
 
-      <div className="flex min-h-0 flex-1 flex-col overflow-hidden rounded-3xl bg-card shadow-card">
+      <div className="flex min-h-0 flex-1 flex-col overflow-hidden rounded-3xl bg-card shadow-panel">
         {/* Header bar — a separate container from the scrolling body (like the
             Calendar card) so the scrollbar lives only in the rows below. */}
         <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border px-4 py-3">
@@ -251,9 +251,15 @@ export function ReservationsPage() {
                         {initials(r.guest_first_name, r.guest_last_name)}
                       </span>
                       <div className="min-w-0">
-                        <div className="truncate font-medium">
+                        {/* The row click is a mouse shortcut; this link is the
+                            keyboard, screen-reader and open-in-new-tab path. */}
+                        <Link
+                          to={`/reservations/${r.id}`}
+                          onClick={(e) => e.stopPropagation()}
+                          className="block truncate rounded font-medium hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                        >
                           {r.guest_first_name} {r.guest_last_name}
-                        </div>
+                        </Link>
                         <div className="font-mono text-xs text-muted-foreground">
                           {r.booking_ref}
                         </div>

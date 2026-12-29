@@ -52,6 +52,11 @@ export async function dashboardRoutes(app: FastifyInstance) {
              where rr.status not in ('cancelled', 'no_show')
                and rr.check_in <= ${today} and rr.check_out > ${today}
           ) as occupied_rooms,
+          (select count(distinct rr.room_id)::int
+             from reservation_rooms rr
+             where rr.status = 'checked_in'
+               and rr.check_in <= ${today}
+          ) as in_house_rooms,
           (select count(*)::int
              from reservation_rooms rr
              where rr.status not in ('cancelled', 'no_show')
@@ -122,6 +127,8 @@ export async function dashboardRoutes(app: FastifyInstance) {
       // departure (check_out = today) — preferring the most recent check-in so a
       // turnover shows the arriving guest. The client derives the display state
       // (in-house / arriving / due-out / dirty / free) from these fields.
+      // `occupant_*` is whoever is checked in right now, which on a turnover (or
+      // an overstay) is not the stay above: the room isn't free until they leave.
       const roomBoard = await tx`
         select
           rm.id as room_id,
@@ -132,7 +139,9 @@ export async function dashboardRoutes(app: FastifyInstance) {
           s.status as stay_status,
           to_char(s.check_in, 'YYYY-MM-DD') as check_in,
           to_char(s.check_out, 'YYYY-MM-DD') as check_out,
-          s.last_name as guest_last_name
+          s.last_name as guest_last_name,
+          o.last_name as occupant_last_name,
+          to_char(o.check_out, 'YYYY-MM-DD') as occupant_check_out
         from rooms rm
         join room_types rt on rt.id = rm.room_type_id
         left join lateral (
@@ -146,6 +155,17 @@ export async function dashboardRoutes(app: FastifyInstance) {
           order by rr.check_in desc
           limit 1
         ) s on true
+        left join lateral (
+          select rr.check_out, g.last_name
+          from reservation_rooms rr
+          join reservations r on r.id = rr.reservation_id
+          join guests g on g.id = r.guest_id
+          where rr.room_id = rm.id
+            and rr.status = 'checked_in'
+            and rr.check_in <= ${today}
+          order by rr.check_in desc
+          limit 1
+        ) o on true
         order by rt.name, rm.room_number
       `;
 
@@ -178,6 +198,7 @@ export async function dashboardRoutes(app: FastifyInstance) {
           total,
           occupied,
           available: Math.max(total - occupied, 0),
+          inHouse: counts.in_house_rooms ?? 0,
         },
         departuresToday: counts.departures_today ?? 0,
         revenueToday: {

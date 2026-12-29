@@ -2,6 +2,10 @@ import { useEffect, useState, type FormEvent } from "react";
 import { Link, useParams } from "react-router-dom";
 import { ArrowLeft, BedDouble, StickyNote, User, Wallet } from "lucide-react";
 import { PageHeader } from "../components/Layout";
+import {
+  DESTRUCTIVE_STATUSES,
+  EndStayConfirm,
+} from "../components/EndStayConfirm";
 import { StatusBadge } from "../components/StatusBadge";
 import { Button } from "../components/ui/button";
 import { Input, Select } from "../components/ui/input";
@@ -137,6 +141,8 @@ function RoomRow({
   reservationId: string;
 }) {
   const mutation = useUpdateRoomStatus(reservationId);
+  const [pendingStatus, setPendingStatus] =
+    useState<ReservationRoomStatus | null>(null);
 
   return (
     <div className="flex flex-wrap items-center justify-between gap-3 rounded-md border border-border p-3">
@@ -161,12 +167,13 @@ function RoomRow({
           className="w-full sm:w-40"
           value={room.status}
           disabled={mutation.isPending}
-          onChange={(e) =>
-            mutation.mutate({
-              roomId: room.id,
-              status: e.target.value as ReservationRoomStatus,
-            })
-          }
+          aria-label={`Status of room ${room.room_number ?? ""}`}
+          onChange={(e) => {
+            const next = e.target.value as ReservationRoomStatus;
+            // The select stays on the current status until this is confirmed.
+            if (DESTRUCTIVE_STATUSES.includes(next)) setPendingStatus(next);
+            else mutation.mutate({ roomId: room.id, status: next });
+          }}
         >
           {ROOM_STATUSES.map((s) => (
             <option key={s} value={s}>
@@ -175,6 +182,14 @@ function RoomRow({
           ))}
         </Select>
       </div>
+
+      <EndStayConfirm
+        status={pendingStatus}
+        roomNumber={room.room_number}
+        onClose={() => setPendingStatus(null)}
+        onConfirm={(status) => mutation.mutate({ roomId: room.id, status })}
+        loading={mutation.isPending}
+      />
     </div>
   );
 }

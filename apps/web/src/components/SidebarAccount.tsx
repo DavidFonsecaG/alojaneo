@@ -271,7 +271,11 @@ export function NotificationsBell({
             </span>
           </div>
           <MenuSeparator />
-          {notices.length === 0 ? (
+          {dash.isError && !dash.data ? (
+            <p className="px-4 py-8 text-center text-sm text-muted-foreground">
+              Couldn't load notifications.
+            </p>
+          ) : notices.length === 0 ? (
             <div className="flex flex-col items-center gap-1 px-4 py-8 text-center">
               <Bell className="h-6 w-6 text-muted-foreground/60" />
               <p className="text-sm font-medium">You're all caught up</p>
