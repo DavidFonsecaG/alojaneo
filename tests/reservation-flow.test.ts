@@ -235,6 +235,20 @@ describe("reservation lifecycle through the real API", () => {
     expect(body.id).toBe(reservationRoom1Id);
   });
 
+  it("won't delete a room or rate that bookings use", async () => {
+    const headers = { authorization: `Bearer ${token}` };
+    for (const url of [`/rooms/${room1Id}`, `/rate-plans/${ratePlanId}`]) {
+      const res = await app.inject({ method: "DELETE", url, headers });
+      expect(res.statusCode).toBe(409);
+    }
+    const booking = await app.inject({
+      method: "GET",
+      url: `/reservations/${reservationId}`,
+      headers,
+    });
+    expect(JSON.parse(booking.body).rooms).toHaveLength(2);
+  });
+
   it("checks out a reservation room and auto-sets room housekeeping_status to dirty", async () => {
     const res = await app.inject({
       method: "PATCH",

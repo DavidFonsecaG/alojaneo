@@ -1,211 +1,200 @@
 import { useState, type FormEvent } from "react";
-import { UserPlus, Users as UsersIcon, Shield, Trash2 } from "lucide-react";
+import { Trash2, UserPlus } from "lucide-react";
+import { LoadError, StaleNotice } from "./States";
 import { Button } from "./ui/button";
-import { Card, CardContent, CardHeader, CardTitle } from "./ui/card";
-import { Dialog } from "./ui/dialog";
-import { Input, Label, Select } from "./ui/input";
+import { ConfirmDialog, Dialog } from "./ui/dialog";
 import { Field } from "./ui/field";
+import { Input } from "./ui/input";
 import { CenteredSpinner, Spinner } from "./ui/spinner";
-import { cn } from "../lib/utils";
-import { ApiError } from "../lib/api";
 import { useAuth } from "../lib/auth";
+import { PERMISSION_MODULES } from "../lib/permissions";
 import {
   useCreateUser,
   useDeleteUser,
   useUpdateUser,
   useUsers,
 } from "../lib/setup";
-import { PERMISSION_MODULES } from "../lib/permissions";
 import type { HotelUser, PermissionMatrix, Role } from "../types";
 
-// A reasonable starting point for a new front-desk member.
-const FRONT_DESK: PermissionMatrix = {
-  reservations: { view: true, create: true, update: true, cancel: false },
-  rooms: { view: true, manage: false },
-  guests: { view: true, manage: true },
-  payments: { view: true, manage: false },
-  housekeeping: { view: true, manage: false },
-};
+// Starting points for the usual jobs; everything can be adjusted after.
+const PRESETS: { label: string; perms: PermissionMatrix }[] = [
+  {
+    label: "Front desk",
+    perms: {
+      reservations: { view: true, create: true, update: true, cancel: false },
+      rooms: { view: true, manage: false },
+      guests: { view: true, manage: true },
+      payments: { view: true, manage: false },
+      housekeeping: { view: true, manage: false },
+    },
+  },
+  {
+    label: "Housekeeping",
+    perms: { housekeeping: { view: true, manage: true } },
+  },
+];
 
-function countEnabled(perms: PermissionMatrix | null): number {
-  if (!perms) return 0;
-  let n = 0;
-  for (const mod of Object.values(perms))
-    for (const on of Object.values(mod)) if (on) n++;
-  return n;
+const list = (items: string[]) =>
+  items.length < 2
+    ? items.join("")
+    : `${items.slice(0, -1).join(", ")} and ${items[items.length - 1]}`;
+
+// "Can change reservations and guests. Can view rooms."
+function accessOf(m: HotelUser): string {
+  if (m.role === "admin") return "Can see and change everything";
+  const change: string[] = [];
+  const view: string[] = [];
+  for (const mod of PERMISSION_MODULES) {
+    const p = m.permissions?.[mod.key] ?? {};
+    const label = mod.label.toLowerCase();
+    if (mod.actions.some((a) => a.key !== "view" && p[a.key])) change.push(label);
+    else if (p.view) view.push(label);
+  }
+  const parts = [
+    change.length > 0 && `Can change ${list(change)}.`,
+    view.length > 0 && `Can view ${list(view)}.`,
+  ].filter(Boolean);
+  return parts.length > 0 ? parts.join(" ") : "No access to anything yet";
 }
 
 export function UsersSettings() {
   const { user } = useAuth();
   const users = useUsers();
-  const del = useDeleteUser();
-  const [editing, setEditing] = useState<HotelUser | null>(null);
-  const [creating, setCreating] = useState(false);
-  const [confirmingId, setConfirmingId] = useState<string | null>(null);
-  const [rowError, setRowError] = useState<string | null>(null);
+  const [form, setForm] = useState<HotelUser | "new" | null>(null);
+
+  if (users.isLoading) {
+    return (
+      <div className="flex flex-1 items-center justify-center">
+        <CenteredSpinner label="Loading your team…" />
+      </div>
+    );
+  }
+  if (!users.data) {
+    return (
+      <div className="flex flex-1 items-center justify-center">
+        <LoadError
+          title="Couldn't load your team"
+          body="Check your connection and try again."
+          onRetry={() => void users.refetch()}
+          retrying={users.isFetching}
+        />
+      </div>
+    );
+  }
 
   return (
-    <Card>
-      <CardHeader className="flex-row items-center justify-between space-y-0">
-        <div className="flex items-center gap-2">
-          <UsersIcon className="h-4 w-4 text-muted-foreground" />
-          <CardTitle className="text-base">Team &amp; permissions</CardTitle>
+    <>
+      {users.isError && (
+        <div className="px-4 pt-3">
+          <StaleNotice
+            updatedAt={users.dataUpdatedAt}
+            onRetry={() => void users.refetch()}
+            retrying={users.isFetching}
+          />
         </div>
-        <Button type="button" size="sm" onClick={() => setCreating(true)}>
-          <UserPlus className="h-4 w-4" />
-          Add user
-        </Button>
-      </CardHeader>
-
-      <CardContent>
-        {users.isLoading ? (
-          <div className="py-8">
-            <CenteredSpinner label="Loading team…" />
-          </div>
-        ) : (
-          <ul className="divide-y divide-border">
-            {(users.data ?? []).map((m) => {
-              const isSelf = m.user_id === user?.userId;
-              return (
-                <li
-                  key={m.id}
-                  className="flex flex-wrap items-center justify-between gap-3 py-3"
-                >
-                  <div className="min-w-0">
-                    <div className="flex items-center gap-2">
-                      <span className="font-medium">{m.email}</span>
-                      {isSelf && (
-                        <span className="text-xs text-muted-foreground">(you)</span>
-                      )}
-                    </div>
-                    <div className="mt-0.5 text-xs text-muted-foreground">
-                      {m.role === "admin" ? (
-                        <span className="inline-flex items-center gap-1">
-                          <Shield className="h-3 w-3" /> Full access
-                        </span>
-                      ) : (
-                        `${countEnabled(m.permissions)} permission${
-                          countEnabled(m.permissions) === 1 ? "" : "s"
-                        }`
-                      )}
-                    </div>
-                  </div>
-
-                  <div className="flex items-center gap-2">
-                    <span
-                      className={cn(
-                        "rounded-md px-2 py-0.5 text-xs font-medium capitalize",
-                        m.role === "admin"
-                          ? "bg-primary text-white"
-                          : "bg-muted text-muted-foreground",
-                      )}
-                    >
-                      {m.role}
-                    </span>
-                    <Button
-                      type="button"
-                      size="sm"
-                      variant="outline"
-                      onClick={() => setEditing(m)}
-                    >
-                      Edit
-                    </Button>
-                    {!isSelf &&
-                      (confirmingId === m.id ? (
-                        <span className="inline-flex items-center gap-1">
-                          <Button
-                            type="button"
-                            size="sm"
-                            variant="outline"
-                            disabled={del.isPending}
-                            onClick={() => {
-                              setRowError(null);
-                              del.mutate(m.id, {
-                                onSuccess: () => setConfirmingId(null),
-                                onError: (e) => {
-                                  setConfirmingId(null);
-                                  setRowError(
-                                    e instanceof ApiError
-                                      ? e.message
-                                      : "Couldn't remove user.",
-                                  );
-                                },
-                              });
-                            }}
-                          >
-                            {del.isPending && <Spinner />}
-                            Remove
-                          </Button>
-                          <Button
-                            type="button"
-                            size="sm"
-                            variant="ghost"
-                            onClick={() => setConfirmingId(null)}
-                          >
-                            Cancel
-                          </Button>
-                        </span>
-                      ) : (
-                        <Button
-                          type="button"
-                          size="icon"
-                          variant="ghost"
-                          aria-label="Remove user"
-                          onClick={() => setConfirmingId(m.id)}
-                        >
-                          <Trash2 className="h-4 w-4 text-destructive" />
-                        </Button>
-                      ))}
-                  </div>
-                </li>
-              );
-            })}
-          </ul>
-        )}
-        {rowError && <p className="mt-3 text-sm text-destructive">{rowError}</p>}
-      </CardContent>
-
-      {creating && <UserDialog onClose={() => setCreating(false)} />}
-      {editing && (
-        <UserDialog member={editing} onClose={() => setEditing(null)} />
       )}
-    </Card>
+      <div className="flex shrink-0 items-center justify-between gap-2 border-b border-border bg-[#f8f9fb] px-4 py-2.5 sm:px-6">
+        <p className="text-xs text-muted-foreground">
+          {users.data.length === 1
+            ? "Only you can sign in"
+            : `${users.data.length} people can sign in`}
+        </p>
+        <Button size="sm" onClick={() => setForm("new")}>
+          <UserPlus className="h-4 w-4" />
+          Add person
+        </Button>
+      </div>
+      <ul className="min-h-0 flex-1 overflow-y-auto">
+        {users.data.map((m) => {
+          const isSelf = m.user_id === user?.userId;
+          return (
+            <li
+              key={m.id}
+              className="flex items-center justify-between gap-4 border-b border-border px-4 py-3.5 text-sm sm:px-6"
+            >
+              <div className="min-w-0">
+                <div className="break-words font-medium">
+                  {m.email}
+                  {isSelf && (
+                    <span className="font-normal text-muted-foreground">
+                      {" "}
+                      (you)
+                    </span>
+                  )}
+                </div>
+                <div className="mt-0.5 text-muted-foreground">
+                  {m.role === "admin" && "Admin. "}
+                  {accessOf(m)}
+                </div>
+              </div>
+              {/* Nobody can change or remove their own account. */}
+              {!isSelf && (
+                <Button
+                  size="sm"
+                  variant="outline"
+                  className="shrink-0"
+                  aria-label={`Edit ${m.email}`}
+                  onClick={() => setForm(m)}
+                >
+                  Edit
+                </Button>
+              )}
+            </li>
+          );
+        })}
+      </ul>
+
+      {form && (
+        <UserDialog
+          member={form === "new" ? null : form}
+          onClose={() => setForm(null)}
+        />
+      )}
+    </>
   );
 }
 
 function PermissionEditor({
   perms,
-  onToggle,
+  onChange,
 }: {
   perms: PermissionMatrix;
-  onToggle: (mod: string, action: string, on: boolean) => void;
+  onChange: (perms: PermissionMatrix) => void;
 }) {
+  // Changing something needs seeing it: ticking any action ticks View, and
+  // unticking View clears the rest.
+  function toggle(mod: string, action: string, on: boolean) {
+    const next =
+      action === "view" && !on
+        ? {}
+        : { ...perms[mod], [action]: on, ...(on ? { view: true } : {}) };
+    onChange({ ...perms, [mod]: next });
+  }
   return (
-    <div className="space-y-1.5 rounded-2xl border border-border p-3">
+    <div className="divide-y divide-border rounded-2xl border border-border">
       {PERMISSION_MODULES.map((mod) => (
         <div
           key={mod.key}
-          className="flex flex-wrap items-center justify-between gap-2 rounded-lg px-1 py-1.5"
+          role="group"
+          aria-label={mod.label}
+          className="grid gap-x-3 gap-y-1.5 px-4 py-2.5 text-sm sm:grid-cols-[8rem_minmax(0,1fr)]"
         >
-          <span className="text-sm font-medium">{mod.label}</span>
-          <div className="flex flex-wrap gap-3">
-            {mod.actions.map((a) => {
-              const on = !!perms[mod.key]?.[a.key];
-              return (
-                <label
-                  key={a.key}
-                  className="flex cursor-pointer items-center gap-1.5 text-sm text-muted-foreground"
-                >
-                  <input
-                    type="checkbox"
-                    checked={on}
-                    onChange={(e) => onToggle(mod.key, a.key, e.target.checked)}
-                    className="h-4 w-4 accent-primary"
-                  />
-                  {a.label}
-                </label>
-              );
-            })}
+          <span className="font-medium">{mod.label}</span>
+          <div className="flex flex-wrap gap-x-4 gap-y-2">
+            {mod.actions.map((a) => (
+              <label
+                key={a.key}
+                className="flex cursor-pointer items-center gap-1.5"
+              >
+                <input
+                  type="checkbox"
+                  checked={!!perms[mod.key]?.[a.key]}
+                  onChange={(e) => toggle(mod.key, a.key, e.target.checked)}
+                  className="h-4 w-4 accent-primary"
+                />
+                {a.label}
+              </label>
+            ))}
           </div>
         </div>
       ))}
@@ -213,86 +202,103 @@ function PermissionEditor({
   );
 }
 
-// Create (no member) or edit (member given) a staff account.
 function UserDialog({
   member,
   onClose,
 }: {
-  member?: HotelUser;
+  member: HotelUser | null;
   onClose: () => void;
 }) {
-  const isEdit = !!member;
   const create = useCreateUser();
-  const updateUser = useUpdateUser();
+  const update = useUpdateUser();
+  const remove = useDeleteUser();
+  const pending = create.isPending || update.isPending;
 
-  const [email, setEmail] = useState(member?.email ?? "");
+  const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [role, setRole] = useState<Role>(member?.role ?? "general");
   const [perms, setPerms] = useState<PermissionMatrix>(
-    member?.permissions ?? FRONT_DESK,
+    member?.permissions ?? (member ? {} : PRESETS[0].perms),
   );
   const [error, setError] = useState<string | null>(null);
-
-  const pending = create.isPending || updateUser.isPending;
-
-  function toggle(mod: string, action: string, on: boolean) {
-    setPerms((p) => ({ ...p, [mod]: { ...(p[mod] ?? {}), [action]: on } }));
-  }
+  const [confirming, setConfirming] = useState(false);
 
   function submit(e: FormEvent) {
     e.preventDefault();
+    if (!member && !email.trim()) return setError("Enter their email.");
+    if (!member && password.length < 8)
+      return setError("Use a password of at least 8 characters.");
     setError(null);
-    const onError = (err: unknown) =>
-      setError(
-        err instanceof ApiError ? err.message : "Something went wrong.",
-      );
+    const access = {
+      role,
+      ...(role === "general" ? { permissions: perms } : {}),
+    };
+    const done = {
+      onSuccess: onClose,
+      onError: (err: Error) => setError(`Couldn't save: ${err.message}`),
+    };
+    if (member) update.mutate({ id: member.id, ...access }, done);
+    else create.mutate({ email: email.trim(), password, ...access }, done);
+  }
 
-    if (isEdit) {
-      updateUser.mutate(
-        {
-          id: member!.id,
-          role,
-          ...(role === "general" ? { permissions: perms } : {}),
-        },
-        { onSuccess: onClose, onError },
-      );
-    } else {
-      if (!email.trim() || password.length < 8) {
-        setError("Enter an email and a password of at least 8 characters.");
-        return;
-      }
-      create.mutate(
-        {
-          email: email.trim(),
-          password,
-          role,
-          ...(role === "general" ? { permissions: perms } : {}),
-        },
-        { onSuccess: onClose, onError },
-      );
-    }
+  if (member && confirming) {
+    return (
+      <ConfirmDialog
+        open
+        onClose={() => {
+          remove.reset();
+          setConfirming(false);
+        }}
+        title={`Remove ${member.email}?`}
+        description="They won't be able to sign in to your hotel anymore."
+        confirmLabel="Remove"
+        loading={remove.isPending}
+        error={remove.error?.message}
+        onConfirm={() => remove.mutate(member.id, { onSuccess: onClose })}
+      />
+    );
   }
 
   return (
     <Dialog
       open
       onClose={onClose}
-      title={isEdit ? "Edit user" : "Add user"}
-      description={isEdit ? member!.email : "Create a staff account for your hotel."}
+      title={member ? member.email : "Add person"}
+      description={
+        member
+          ? undefined
+          : "They sign in with this email and password, plus a code we email them."
+      }
       footer={
         <>
+          {member && (
+            <Button
+              type="button"
+              variant="ghost"
+              onClick={() => setConfirming(true)}
+              className="mr-auto text-destructive hover:text-destructive"
+            >
+              <Trash2 className="h-4 w-4" />
+              Remove
+            </Button>
+          )}
           <Button type="button" variant="outline" onClick={onClose}>
             Cancel
           </Button>
           <Button type="submit" form="user-form" disabled={pending}>
             {pending && <Spinner />}
-            {isEdit ? "Save changes" : "Create user"}
+            {member ? "Save changes" : "Add person"}
           </Button>
         </>
       }
     >
-      <form id="user-form" onSubmit={submit} className="space-y-4">
-        {!isEdit && (
+      <form
+        id="user-form"
+        onSubmit={submit}
+        className="space-y-5"
+        autoComplete="off"
+      >
+        {!member && (
           <div className="grid gap-3 sm:grid-cols-2">
             <Field label="Email" htmlFor="u-email">
               <Input
@@ -301,46 +307,77 @@ function UserDialog({
                 value={email}
                 onChange={(e) => setEmail(e.target.value)}
                 placeholder="name@hotel.com"
+                autoComplete="off"
               />
             </Field>
-            <Field label="Initial password" htmlFor="u-pass">
+            <Field
+              label="First password"
+              htmlFor="u-pass"
+              hint="At least 8 characters. They can change it later."
+            >
               <Input
                 id="u-pass"
                 type="password"
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}
-                placeholder="min 8 chars"
+                autoComplete="new-password"
               />
             </Field>
           </div>
         )}
 
-        <div className="space-y-1.5">
-          <Label htmlFor="u-role">Role</Label>
-          <Select
-            id="u-role"
-            value={role}
-            onChange={(e) => setRole(e.target.value as Role)}
-            className="w-full sm:w-48"
-          >
-            <option value="general">General</option>
-            <option value="admin">Admin</option>
-          </Select>
-        </div>
+        <fieldset>
+          <legend className="text-sm font-medium">Access</legend>
+          <div className="mt-2 space-y-2.5 text-sm">
+            {(
+              [
+                ["general", "Only what you choose below"],
+                ["admin", "Admin: everything, including settings and team"],
+              ] as const
+            ).map(([value, label]) => (
+              <label
+                key={value}
+                className="flex cursor-pointer items-center gap-2"
+              >
+                <input
+                  type="radio"
+                  name="role"
+                  value={value}
+                  checked={role === value}
+                  onChange={() => setRole(value)}
+                  className="h-4 w-4 accent-primary"
+                />
+                {label}
+              </label>
+            ))}
+          </div>
+        </fieldset>
 
-        {role === "admin" ? (
-          <p className="rounded-2xl border border-border bg-muted/40 p-4 text-sm text-muted-foreground">
-            Admins have full access to everything, including settings and user
-            management.
-          </p>
-        ) : (
-          <div className="space-y-1.5">
-            <Label>Permissions</Label>
-            <PermissionEditor perms={perms} onToggle={toggle} />
+        {role === "general" && (
+          <div className="space-y-2.5">
+            <div className="flex flex-wrap items-center gap-2 text-sm">
+              <span className="text-muted-foreground">Fill in for:</span>
+              {PRESETS.map((p) => (
+                <Button
+                  key={p.label}
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  onClick={() => setPerms(p.perms)}
+                >
+                  {p.label}
+                </Button>
+              ))}
+            </div>
+            <PermissionEditor perms={perms} onChange={setPerms} />
           </div>
         )}
 
-        {error && <p className="text-sm text-destructive">{error}</p>}
+        {error && (
+          <p role="alert" className="text-sm text-destructive">
+            {error}
+          </p>
+        )}
       </form>
     </Dialog>
   );
