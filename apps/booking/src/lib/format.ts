@@ -8,6 +8,8 @@ export function formatMoney(
   return new Intl.NumberFormat("en-US", {
     style: "currency",
     currency,
+    // "$65", not "$65.00".
+    ...(cents % 100 === 0 ? { maximumFractionDigits: 0 } : {}),
   }).format(cents / 100);
 }
 
@@ -27,6 +29,19 @@ export function formatDate(date: string | null | undefined): string {
     year: "numeric",
   }).format(parseApiDate(date));
 }
+
+// "Mon, Dec 28", for dates near enough not to need a year.
+export function formatShortDate(date: string): string {
+  return new Intl.DateTimeFormat("en-US", {
+    weekday: "short",
+    month: "short",
+    day: "numeric",
+  }).format(parseApiDate(date));
+}
+
+// "1 night", "2 nights".
+export const plural = (n: number, word: string) =>
+  `${n} ${word}${n === 1 ? "" : "s"}`;
 
 // Number of nights between two YYYY-MM-DD dates.
 export function nights(checkIn: string, checkOut: string): number {
