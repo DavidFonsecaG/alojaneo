@@ -303,6 +303,17 @@ export interface DashboardRoomBoardItem {
   // Whoever is checked in right now (null when the room is empty).
   occupant_last_name: string | null;
   occupant_check_out: string | null;
+  // Optional: an API from before the clickable board does not send these.
+  room_status?: string;
+  reservation_id?: string | null;
+  reservation_room_id?: string | null;
+  guest_first_name?: string | null;
+  occupant_reservation_id?: string | null;
+  occupant_reservation_room_id?: string | null;
+  occupant_first_name?: string | null;
+  occupant_check_in?: string | null;
+  // First booking after today, so a free room can say until when.
+  next_check_in?: string | null;
 }
 
 export type OccupancySpan = "day" | "week" | "month";

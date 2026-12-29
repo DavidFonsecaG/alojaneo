@@ -192,5 +192,12 @@ describe("dashboard room board + departures", () => {
     expect(room.guest_last_name).toBe("Arrival");
     expect(room.occupant_last_name).toBe("Tester");
     expect(room.occupant_check_out).toBe(theDay);
+    // The board acts on both stays, so it needs to tell them apart.
+    expect(room.occupant_reservation_room_id).toBe(leaving.reservation_room_id);
+    expect(room.occupant_reservation_id).toBe(leaving.reservation_id);
+    expect(room.reservation_id).toBe(JSON.parse(booked.body).id);
+    expect(room.reservation_room_id).not.toBe(leaving.reservation_room_id);
+    expect(room.room_status).toBe("available");
+    expect(room.next_check_in).toBeNull();
   });
 });
