@@ -279,7 +279,6 @@ function UserDialog({
       onClose={onClose}
       title={isEdit ? "Edit user" : "Add user"}
       description={isEdit ? member!.email : "Create a staff account for your hotel."}
-      className="max-w-lg"
       footer={
         <>
           <Button type="button" variant="outline" onClick={onClose}>

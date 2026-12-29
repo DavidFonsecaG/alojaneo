@@ -251,9 +251,15 @@ export function ReservationsPage() {
                         {initials(r.guest_first_name, r.guest_last_name)}
                       </span>
                       <div className="min-w-0">
-                        <div className="truncate font-medium">
+                        {/* The row click is a mouse shortcut; this link is the
+                            keyboard, screen-reader and open-in-new-tab path. */}
+                        <Link
+                          to={`/reservations/${r.id}`}
+                          onClick={(e) => e.stopPropagation()}
+                          className="block truncate rounded font-medium hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                        >
                           {r.guest_first_name} {r.guest_last_name}
-                        </div>
+                        </Link>
                         <div className="font-mono text-xs text-muted-foreground">
                           {r.booking_ref}
                         </div>

@@ -14,6 +14,7 @@ import { Button } from "../components/ui/button";
 import { Input, Select } from "../components/ui/input";
 import { CenteredSpinner } from "../components/ui/spinner";
 import { PageHeader } from "../components/Layout";
+import { LoadError, StaleNotice } from "../components/States";
 import { useRooms } from "../lib/setup";
 import { useTimeline } from "../lib/reservations";
 import { parseApiDate, toApiDate } from "../lib/format";
@@ -39,12 +40,13 @@ const DAY_MS = 86_400_000;
 
 const WEEKDAY = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
 
-// Bar colour per stay status. Cancelled / no-show never reach the client —
+// Bar colour per stay status, each at least 4.5:1 with the white label.
+// Cancelled / no-show never reach the client —
 // the timeline endpoint filters them out (the room is released).
 const BAR: Record<string, string> = {
-  confirmed: "bg-blue-500 hover:bg-blue-600",
-  checked_in: "bg-teal-400 hover:bg-teal-500",
-  checked_out: "bg-neutral-400 hover:bg-neutral-500",
+  confirmed: "bg-blue-600 hover:bg-blue-700",
+  checked_in: "bg-teal-700 hover:bg-teal-800",
+  checked_out: "bg-neutral-500 hover:bg-neutral-600",
 };
 
 // Room operational status → the dot next to the room number.
@@ -66,9 +68,9 @@ const STATUS_FILTERS: { key: string; label: string; dot: string }[] = [
 // What the reservation-bar colours mean — shown as a legend in the grid's
 // top-left corner (distinct from the room-status pills above).
 const RES_STATUS_LEGEND: { color: string; label: string }[] = [
-  { color: "bg-blue-500", label: "Confirmed" },
-  { color: "bg-teal-400", label: "Checked in" },
-  { color: "bg-neutral-400", label: "Checked out" },
+  { color: "bg-blue-600", label: "Confirmed" },
+  { color: "bg-teal-700", label: "Checked in" },
+  { color: "bg-neutral-500", label: "Checked out" },
 ];
 
 interface RoomGroup {
@@ -244,6 +246,16 @@ export function TimelinePage() {
   }
 
   const loading = rooms.isLoading || timeline.isLoading;
+  // Without bookings every lane would look free, so a failed load replaces the
+  // grid instead of drawing an empty one.
+  const failed =
+    (rooms.isError && !rooms.data) || (timeline.isError && !timeline.data);
+  const stale = !failed && (rooms.isError || timeline.isError);
+  const retrying = rooms.isFetching || timeline.isFetching;
+  function retry() {
+    if (rooms.isError) void rooms.refetch();
+    if (timeline.isError) void timeline.refetch();
+  }
   const noRooms = !rooms.isLoading && (rooms.data ?? []).length === 0;
 
   return (
@@ -253,7 +265,24 @@ export function TimelinePage() {
         description="Rooms down the side, stays across the days"
       />
 
-      {loading ? (
+      {stale && (
+        <StaleNotice
+          updatedAt={Math.min(rooms.dataUpdatedAt, timeline.dataUpdatedAt)}
+          onRetry={retry}
+          retrying={retrying}
+        />
+      )}
+
+      {failed ? (
+        <div className="flex flex-1 items-center justify-center rounded-3xl bg-card shadow-card">
+          <LoadError
+            title="Couldn't load the calendar"
+            body="Rooms may be booked for these dates. Check your connection and try again before taking a reservation."
+            onRetry={retry}
+            retrying={retrying}
+          />
+        </div>
+      ) : loading ? (
         <div className="flex flex-1 items-center justify-center rounded-3xl bg-card shadow-card">
           <CenteredSpinner label="Loading calendar…" />
         </div>
@@ -431,7 +460,7 @@ export function TimelinePage() {
                         <div
                           className={cn(
                             isToday
-                              ? "text-sky-400"
+                              ? "text-blue-700"
                               : "text-muted-foreground",
                           )}
                         >
@@ -441,7 +470,7 @@ export function TimelinePage() {
                           <div
                             className={cn(
                               "font-semibold",
-                              isToday && "font-bold text-sky-400",
+                              isToday && "font-bold text-blue-700",
                             )}
                           >
                             {d.toLocaleString("en-US", {
@@ -579,6 +608,35 @@ function Lane({
   const laneRef = useRef<HTMLDivElement>(null);
   const [hoverIdx, setHoverIdx] = useState<number | null>(null);
 
+  // Keyboard path to the same "+" cell: one button per lane that the left and
+  // right arrows move between free nights.
+  const freeIdx = days.flatMap((d, i) => {
+    const day = toApiDate(d);
+    const taken = stays.some(
+      (s) => s.check_in.slice(0, 10) <= day && s.check_out.slice(0, 10) > day,
+    );
+    return taken ? [] : [i];
+  });
+  const todayIdx = Math.max(0, offset(today));
+  const [keyIdx, setKeyIdx] = useState<number | null>(null);
+  const focusIdx =
+    keyIdx !== null && freeIdx.includes(keyIdx)
+      ? keyIdx
+      : (freeIdx.find((i) => i >= todayIdx) ?? freeIdx[0]);
+
+  const onCellKey = (e: React.KeyboardEvent<HTMLButtonElement>) => {
+    if (e.key !== "ArrowLeft" && e.key !== "ArrowRight") return;
+    e.preventDefault();
+    const step = e.key === "ArrowRight" ? 1 : -1;
+    const next = freeIdx[freeIdx.indexOf(focusIdx) + step];
+    if (next === undefined) return;
+    setKeyIdx(next);
+    const el = e.currentTarget;
+    requestAnimationFrame(() =>
+      el.scrollIntoView({ block: "nearest", inline: "nearest" }),
+    );
+  };
+
   // Which day column the pointer is over, or null when it's over a bar / off-lane.
   const cellAt = (clientX: number): number | null => {
     const el = laneRef.current;
@@ -597,14 +655,23 @@ function Lane({
     setHoverIdx(cellAt(e.clientX));
   };
 
-  const onLaneClick = (e: React.MouseEvent) => {
-    if (outOfService) return;
-    const idx = cellAt(e.clientX);
-    if (idx === null) return;
+  const createAt = (idx: number) => {
     const ci = days[idx];
     const co = new Date(ci.getTime() + DAY_MS);
     onCreate(room, toApiDate(ci), toApiDate(co));
   };
+
+  const onLaneClick = (e: React.MouseEvent) => {
+    if (outOfService) return;
+    const idx = cellAt(e.clientX);
+    if (idx !== null) createAt(idx);
+  };
+
+  const cellLabel = (idx: number) =>
+    `New reservation, room ${room.room_number}, ${days[idx].toLocaleDateString(
+      "en-US",
+      { weekday: "long", month: "long", day: "numeric" },
+    )}`;
 
   return (
     <div
@@ -625,6 +692,33 @@ function Lane({
         >
           <Plus className="h-3.5 w-3.5" />
         </div>
+      )}
+
+      {!outOfService && focusIdx !== undefined && (
+        <>
+          <button
+            type="button"
+            aria-label={cellLabel(focusIdx)}
+            title="Left and right arrows change the day"
+            onKeyDown={onCellKey}
+            onClick={(e) => {
+              e.stopPropagation();
+              createAt(focusIdx);
+            }}
+            className="pointer-events-none absolute inset-y-1.5 z-[5] flex items-center justify-center rounded-md border border-primary bg-card text-primary opacity-0 focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            style={{
+              left: focusIdx * dayW + 2,
+              width: dayW - 4,
+              scrollMarginLeft: LEFT_W,
+            }}
+          >
+            <Plus className="h-3.5 w-3.5" />
+          </button>
+          {/* A changed label on a focused button isn't always announced. */}
+          <span className="sr-only" aria-live="polite">
+            {keyIdx !== null ? cellLabel(focusIdx) : ""}
+          </span>
+        </>
       )}
 
       {/* Out-of-order / maintenance band across the whole window */}
@@ -703,7 +797,7 @@ function Lane({
             >
               <span className="truncate">{name}</span>
               {barW >= 150 && (
-                <span className="ml-auto shrink-0 pl-2 text-[10px] font-normal text-white/80">
+                <span className="ml-auto shrink-0 pl-2 text-[10px] font-normal text-white">
                   {stayN} {stayN === 1 ? "night" : "nights"}
                 </span>
               )}

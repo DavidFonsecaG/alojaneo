@@ -11,6 +11,7 @@ import {
 import { Link } from "react-router-dom";
 import { LogIn, LogOut, Trash2 } from "lucide-react";
 import { Dialog, ConfirmDialog } from "./ui/dialog";
+import { DESTRUCTIVE_STATUSES, EndStayConfirm } from "./EndStayConfirm";
 import { Button } from "./ui/button";
 import { Input, Label, Select } from "./ui/input";
 import { Field } from "./ui/field";
@@ -58,9 +59,6 @@ import type {
 const ReportDirtyContext = createContext<(key: string, dirty: boolean) => void>(
   () => {},
 );
-
-// Statuses that end a stay — worth a confirm before applying from the dropdown.
-const DESTRUCTIVE_STATUSES: ReservationRoomStatus[] = ["cancelled", "no_show"];
 
 const PAYMENT_METHODS: { value: PaymentMethod; label: string }[] = [
   { value: "cash", label: "Cash" },
@@ -293,7 +291,7 @@ export function QuickCreateDialog({
       description={`One guest · ${lines.length} room${
         lines.length === 1 ? "" : "s"
       } · ${n || 1} night${(n || 1) === 1 ? "" : "s"}`}
-      className="max-w-5xl"
+      className="sm:max-w-5xl"
       headerAccent
       footer={
         <>
@@ -612,7 +610,7 @@ export function ReservationDetailDialog({
           ? `Booking ${data.booking_ref} · ${data.source.replace(/_/g, " ")}`
           : undefined
       }
-      className="max-w-5xl"
+      className="sm:max-w-5xl"
       headerAccent
       footer={
         data ? (
@@ -1295,17 +1293,11 @@ function DialogRoomRow({
       confirmLabel="Remove room"
       loading={removeMutation.isPending}
     />
-    <ConfirmDialog
-      open={pendingStatus !== null}
+    <EndStayConfirm
+      status={pendingStatus}
+      roomNumber={room.room_number}
       onClose={() => setPendingStatus(null)}
-      onConfirm={() => {
-        if (pendingStatus)
-          statusMutation.mutate({ roomId: room.id, status: pendingStatus });
-        setPendingStatus(null);
-      }}
-      title={pendingStatus === "no_show" ? "Mark as no-show?" : "Cancel this room?"}
-      description={`This releases Room ${room.room_number ?? ""} for these dates. You can change the status back afterwards.`}
-      confirmLabel={pendingStatus === "no_show" ? "Mark no-show" : "Cancel room"}
+      onConfirm={(status) => statusMutation.mutate({ roomId: room.id, status })}
       loading={statusMutation.isPending}
     />
     </>

@@ -258,7 +258,14 @@ export interface DashboardBooking {
 }
 
 export interface DashboardData {
-  roomStatus: { total: number; occupied: number; available: number };
+  // `occupied` = rooms booked for tonight; `inHouse` = rooms with a guest
+  // checked in right now.
+  roomStatus: {
+    total: number;
+    occupied: number;
+    available: number;
+    inHouse: number;
+  };
   departuresToday: number;
   revenueToday: { cents: number; currency: string };
   arrivingToday: DashboardArrival[];
@@ -293,6 +300,9 @@ export interface DashboardRoomBoardItem {
   check_in: string | null;
   check_out: string | null;
   guest_last_name: string | null;
+  // Whoever is checked in right now (null when the room is empty).
+  occupant_last_name: string | null;
+  occupant_check_out: string | null;
 }
 
 export type OccupancySpan = "day" | "week" | "month";

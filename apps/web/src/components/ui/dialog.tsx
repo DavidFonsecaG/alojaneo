@@ -1,4 +1,4 @@
-import { useEffect, type ReactNode } from "react";
+import { useEffect, useRef, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { X } from "lucide-react";
 import { Button } from "./button";
@@ -21,8 +21,16 @@ interface DialogProps {
    * a slightly larger title/subtitle. Opt-in per dialog; others stay plain.
    */
   headerAccent?: boolean;
+  /** Override the width with an `sm:` class (e.g. `sm:max-w-2xl`); phones
+      always get the full-width sheet. */
   className?: string;
 }
+
+// Open dialogs, oldest first, so only the top one reacts to the keyboard.
+const openDialogs: symbol[] = [];
+
+const FOCUSABLE =
+  'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
 
 // Lightweight modal (no Radix). Renders into document.body, closes on Escape
 // or backdrop click, and locks body scroll while open.
@@ -41,10 +49,48 @@ export function Dialog({
   headerAccent,
   className,
 }: DialogProps) {
+  const panelRef = useRef<HTMLDivElement>(null);
+  const idRef = useRef(Symbol("dialog"));
+
+  // Move focus into the dialog on open and hand it back on close.
+  useEffect(() => {
+    if (!open) return;
+    const id = idRef.current;
+    openDialogs.push(id);
+    const before = document.activeElement as HTMLElement | null;
+    const panel = panelRef.current;
+    if (panel && !panel.contains(before)) panel.focus({ preventScroll: true });
+    return () => {
+      openDialogs.splice(openDialogs.indexOf(id), 1);
+      if (before?.isConnected) before.focus({ preventScroll: true });
+    };
+  }, [open]);
+
   useEffect(() => {
     if (!open) return;
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") onClose();
+      if (openDialogs[openDialogs.length - 1] !== idRef.current) return;
+      if (e.key === "Escape") {
+        // Closing re-renders between listeners, which would make the dialog
+        // underneath the top one and close it with the same key press.
+        e.stopImmediatePropagation();
+        onClose();
+        return;
+      }
+      const panel = panelRef.current;
+      if (e.key !== "Tab" || !panel) return;
+      const items = [...panel.querySelectorAll<HTMLElement>(FOCUSABLE)].filter(
+        (el) => el.getClientRects().length > 0,
+      );
+      const active = document.activeElement;
+      const edge = e.shiftKey ? items[0] : items[items.length - 1];
+      const outside = !panel.contains(active) || active === panel;
+      if (items.length === 0) {
+        e.preventDefault();
+      } else if (active === edge || outside) {
+        e.preventDefault();
+        (e.shiftKey ? items[items.length - 1] : items[0]).focus();
+      }
     };
     document.addEventListener("keydown", onKey);
     const prev = document.body.style.overflow;
@@ -67,13 +113,15 @@ export function Dialog({
         aria-hidden
       />
       <div
+        ref={panelRef}
+        tabIndex={-1}
         role="dialog"
         aria-modal="true"
         aria-label={title}
         className={cn(
           // Mobile: full-width sheet, rounded top only, rises from the bottom.
           // Desktop: borderless centered card lifted by its shadow.
-          "relative z-10 flex max-h-[90dvh] w-full flex-col overflow-hidden rounded-t-3xl bg-card shadow-xl animate-sheet-up",
+          "relative z-10 flex max-h-[90dvh] w-full flex-col overflow-hidden outline-none rounded-t-3xl bg-card shadow-xl animate-sheet-up",
           "sm:max-h-[85vh] sm:max-w-lg sm:rounded-3xl sm:animate-fade-in",
           className,
         )}

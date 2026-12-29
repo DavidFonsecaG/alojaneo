@@ -16,6 +16,7 @@ import {
 } from "lucide-react";
 import { PageHeader } from "../components/Layout";
 import { GettingStarted } from "../components/GettingStarted";
+import { LoadError, StaleNotice } from "../components/States";
 import { StatusBadge } from "../components/StatusBadge";
 import { Button } from "../components/ui/button";
 import { CenteredSpinner, Spinner } from "../components/ui/spinner";
@@ -106,6 +107,7 @@ export function DashboardPage() {
   const rs = data?.roomStatus;
   const occupied = rs?.occupied ?? 0;
   const available = rs?.available ?? 0;
+  const inHouse = rs?.inHouse;
   const total = rs?.total ?? 0;
   const pct = total ? Math.round((100 * occupied) / total) : 0;
   const arrivals = data?.arrivingToday ?? [];
@@ -114,12 +116,40 @@ export function DashboardPage() {
   const notCheckedIn = arrivals.filter((a) => a.status === "confirmed").length;
   const stillInRoom = departures.filter((d) => d.status === "checked_in").length;
 
+  // Without data every card below would read as an empty hotel.
+  if (dash.isError && !data) {
+    return (
+      <>
+        <PageHeader
+          title="Dashboard"
+          description="Today at your hotel, at a glance."
+        />
+        <div className="rounded-3xl bg-card shadow-card">
+          <LoadError
+            title="Couldn't load today's dashboard"
+            body="Arrivals, departures and room status aren't available right now. Check your connection and try again."
+            onRetry={() => dash.refetch()}
+            retrying={dash.isFetching}
+          />
+        </div>
+      </>
+    );
+  }
+
   return (
     <div className="flex flex-col gap-3">
       <PageHeader
         title="Dashboard"
         description="Today at your hotel, at a glance."
       />
+
+      {dash.isError && (
+        <StaleNotice
+          updatedAt={dash.dataUpdatedAt}
+          onRetry={() => dash.refetch()}
+          retrying={dash.isFetching}
+        />
+      )}
 
       <GettingStarted />
 
@@ -140,8 +170,13 @@ export function DashboardPage() {
         />
         <Kpi
           label="In-house"
-          value={<CountNum value={occupied} loading={loading} />}
-          sub={`${available} room${available === 1 ? "" : "s"} free`}
+          value={
+            <CountNum
+              value={inHouse ?? 0}
+              loading={loading || inHouse === undefined}
+            />
+          }
+          sub={`${available} room${available === 1 ? "" : "s"} free tonight`}
           delay="0.15s"
         />
         <Kpi
@@ -242,7 +277,7 @@ function KpiOccupancy({
         {loading ? "–" : `${animated}%`}
       </div>
       <div className="mt-2 text-xs text-white/75">
-        {loading ? "\u00a0" : `${occupied} of ${total} rooms`}
+        {loading ? "\u00a0" : `${occupied} of ${total} rooms tonight`}
       </div>
       <OccupancyRing pct={loading ? 0 : animated} />
     </Card>
@@ -296,14 +331,35 @@ const BOARD_STYLES: Record<
   free: { label: "Free", chip: "bg-card text-muted-foreground ring-1 ring-inset ring-border", dot: "bg-slate-300" },
 };
 
+// Whoever is physically in the room decides its state; a booking that hasn't
+// checked in yet never makes a room read as in-house.
 function boardState(r: DashboardRoomBoardItem, day: string): BoardState {
-  if (r.stay_status) {
-    if (r.stay_status === "checked_out") return "gone";
-    if (r.check_out === day) return "out";
-    if (r.check_in === day && r.stay_status !== "checked_in") return "arr";
-    return "in";
+  if (r.occupant_last_name != null) {
+    return r.occupant_check_out != null && r.occupant_check_out <= day
+      ? "out"
+      : "in";
   }
+  // Only reached with an API that does not send the occupant fields yet.
+  if (r.stay_status === "checked_in") return r.check_out === day ? "out" : "in";
+  if (r.stay_status === "confirmed") return "arr";
+  if (r.stay_status === "checked_out") return "gone";
   return r.housekeeping_status === "dirty" ? "dirty" : "free";
+}
+
+// The guest due in today while someone else is still in the room.
+function nextGuest(r: DashboardRoomBoardItem, day: string): string | null {
+  return r.occupant_last_name != null &&
+    r.stay_status === "confirmed" &&
+    r.check_in === day
+    ? r.guest_last_name
+    : null;
+}
+
+// Cleaning still to do, whatever the booking state.
+function cleaningNote(r: DashboardRoomBoardItem): string | null {
+  if (r.housekeeping_status === "dirty") return "Dirty";
+  if (r.housekeeping_status === "in_progress") return "Cleaning";
+  return null;
 }
 
 function RoomBoard({
@@ -365,16 +421,27 @@ function RoomBoard({
               <div className="flex flex-wrap gap-1.5">
                 {g.rooms.map((r) => {
                   const st = boardState(r, day);
+                  const next = nextGuest(r, day);
+                  const cleaning = cleaningNote(r);
                   const sub =
                     st === "free"
-                      ? "free"
+                      ? cleaning
+                        ? null
+                        : "free"
                       : st === "dirty"
-                        ? "clean"
-                        : (r.guest_last_name ?? "");
+                        ? null
+                        : (r.occupant_last_name ?? r.guest_last_name);
                   return (
                     <div
                       key={r.room_id}
-                      title={`Room ${r.room_number} · ${BOARD_STYLES[st].label}`}
+                      title={[
+                        `Room ${r.room_number}`,
+                        BOARD_STYLES[st].label,
+                        next && `${next} arriving today`,
+                        st !== "dirty" && cleaning,
+                      ]
+                        .filter(Boolean)
+                        .join(" · ")}
                       className={cn(
                         "min-w-[42px] rounded-lg px-2 py-1 text-center text-xs font-semibold transition-transform hover:-translate-y-px",
                         BOARD_STYLES[st].chip,
@@ -384,6 +451,16 @@ function RoomBoard({
                       {sub && (
                         <span className="mt-0.5 block truncate text-[10px] font-medium opacity-80">
                           {sub}
+                        </span>
+                      )}
+                      {next && (
+                        <span className="mt-0.5 block truncate text-[10px] font-medium text-blue-700">
+                          then {next}
+                        </span>
+                      )}
+                      {cleaning && (
+                        <span className="mt-0.5 block text-[10px] font-semibold text-orange-700">
+                          {cleaning}
                         </span>
                       )}
                     </div>
@@ -661,6 +738,13 @@ function OccupancyCard() {
         <div className="flex h-56 items-center justify-center">
           <CenteredSpinner />
         </div>
+      ) : occ.isError && !occ.data ? (
+        <LoadError
+          title="Couldn't load occupancy"
+          body="Check your connection and try again."
+          onRetry={() => occ.refetch()}
+          retrying={occ.isFetching}
+        />
       ) : (
         <div className="mt-6 flex h-56 items-stretch gap-1.5">
           {series.map((p) => {

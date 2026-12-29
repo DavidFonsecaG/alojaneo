@@ -53,7 +53,9 @@ export function GettingStarted() {
   // Don't flash an empty checklist while the first load is in flight.
   const loading =
     roomTypes.isLoading || rooms.isLoading || ratePlans.isLoading;
-  if (dismissed || loading) return null;
+  // A failed load isn't an unfinished step, so don't show it as one.
+  const failed = [roomTypes, rooms, ratePlans].some((q) => q.isError && !q.data);
+  if (dismissed || loading || failed) return null;
 
   const hasRoomTypes = (roomTypes.data?.length ?? 0) > 0;
   const hasRooms = (rooms.data?.length ?? 0) > 0;

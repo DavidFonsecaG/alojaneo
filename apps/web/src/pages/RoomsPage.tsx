@@ -803,7 +803,7 @@ function RoomTypesDialog({
   const current = types.find((t) => t.id === selected) ?? null;
 
   return (
-    <Dialog open onClose={onClose} title="Room types" className="max-w-2xl">
+    <Dialog open onClose={onClose} title="Room types" className="sm:max-w-2xl">
       {loading ? (
         <Spinner />
       ) : (
