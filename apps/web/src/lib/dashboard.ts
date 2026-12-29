@@ -7,8 +7,10 @@ import type { DashboardData, OccupancyData, OccupancySpan } from "../types";
 // timeline and the rest of the app (the server would otherwise use UTC).
 const today = () => toApiDate(new Date());
 
-export function useDashboard() {
+// `refreshMs` keeps a page that stays open up to date on its own.
+export function useDashboard(refreshMs?: number) {
   return useQuery({
+    refetchInterval: refreshMs ?? false,
     queryKey: ["dashboard", today()],
     queryFn: () => api.get<DashboardData>(`/dashboard?today=${today()}`),
   });

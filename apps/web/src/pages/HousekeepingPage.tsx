@@ -1,306 +1,527 @@
-import { useMemo, useState } from "react";
-import { Search, Sparkles } from "lucide-react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { useSearchParams } from "react-router-dom";
+import { Search } from "lucide-react";
 import { PageHeader } from "../components/Layout";
+import {
+  ActionError,
+  isArriving,
+  isBlocked,
+  isDueOut,
+  isExpected,
+  needsCleaning,
+  occupantOf,
+} from "../components/RoomBoard";
+import { LoadError, StaleNotice } from "../components/States";
 import { Button } from "../components/ui/button";
-import { Input } from "../components/ui/input";
+import { Input, Select } from "../components/ui/input";
 import { CenteredSpinner, Spinner } from "../components/ui/spinner";
-import { ErrorBox } from "../components/States";
-import { useRooms, useUpdateHousekeeping } from "../lib/setup";
-import type { HousekeepingStatus } from "../lib/setup";
+import { useAuth } from "../lib/auth";
+import { useDashboard } from "../lib/dashboard";
+import { formatDateShort, toApiDate } from "../lib/format";
+import { can } from "../lib/permissions";
+import { useUpdateHousekeeping, type HousekeepingStatus } from "../lib/setup";
 import { cn } from "../lib/utils";
-import type { Room } from "../types";
+import type { DashboardRoomBoardItem as BoardRoom } from "../types";
 
-// The cleaning lifecycle. Order drives both the status filter chips and the
-// sort (rooms needing attention float to the top).
-const FLOW: HousekeepingStatus[] = ["dirty", "in_progress", "clean", "inspected"];
-const ORDER: Record<string, number> = {
-  dirty: 0,
-  in_progress: 1,
-  clean: 2,
-  inspected: 3,
+// ── Status ───────────────────────────────────────────────────────────
+const META: Record<HousekeepingStatus, { label: string; pill: string }> = {
+  dirty: { label: "Dirty", pill: "bg-amber-50 text-amber-900" },
+  in_progress: { label: "Being cleaned", pill: "bg-sky-50 text-sky-900" },
+  clean: { label: "Clean", pill: "bg-emerald-50 text-emerald-900" },
+  inspected: { label: "Inspected", pill: "bg-violet-50 text-violet-900" },
 };
 
-const META: Record<
-  HousekeepingStatus,
-  { label: string; dot: string; pill: string; value: string }
-> = {
-  dirty: {
-    label: "Dirty",
-    dot: "bg-amber-500",
-    pill: "bg-amber-50 text-amber-700 ring-amber-600/10",
-    value: "text-amber-600",
-  },
-  in_progress: {
-    label: "Cleaning",
-    dot: "bg-sky-500",
-    pill: "bg-sky-50 text-sky-700 ring-sky-600/10",
-    value: "text-sky-600",
-  },
-  clean: {
-    label: "Clean",
-    dot: "bg-emerald-500",
-    pill: "bg-emerald-50 text-emerald-700 ring-emerald-600/10",
-    value: "text-emerald-600",
-  },
-  inspected: {
-    label: "Inspected",
-    dot: "bg-violet-500",
-    pill: "bg-violet-50 text-violet-700 ring-violet-600/10",
-    value: "text-violet-600",
-  },
-};
-
-const metaFor = (s: string) =>
-  META[(s as HousekeepingStatus)] ?? {
-    label: s,
-    dot: "bg-slate-400",
-    pill: "bg-slate-100 text-slate-600 ring-slate-500/10",
-    value: "text-slate-600",
-  };
-
-// The one-tap "advance" action for a room's current state.
-function nextStep(
-  status: string,
-): { to: HousekeepingStatus; label: string } | null {
-  switch (status) {
-    case "dirty":
-      return { to: "in_progress", label: "Start cleaning" };
-    case "in_progress":
-      return { to: "clean", label: "Mark clean" };
-    case "clean":
-      return { to: "inspected", label: "Mark inspected" };
-    default:
-      return null;
-  }
+interface Step {
+  to: HousekeepingStatus;
+  label: string;
 }
 
-export function HousekeepingPage() {
-  const rooms = useRooms();
-  const update = useUpdateHousekeeping();
-  const [pendingId, setPendingId] = useState<string | null>(null);
-  const [filter, setFilter] = useState<string>("");
-  const [query, setQuery] = useState("");
+// The next step first, then the other one people need. Skipping "being
+// cleaned" is fine: not everyone marks when they start.
+const STEPS: Record<string, Step[]> = {
+  dirty: [
+    { to: "in_progress", label: "Start cleaning" },
+    { to: "clean", label: "Mark clean" },
+  ],
+  in_progress: [
+    { to: "clean", label: "Mark clean" },
+    { to: "dirty", label: "Mark dirty" },
+  ],
+  clean: [
+    { to: "inspected", label: "Mark inspected" },
+    { to: "dirty", label: "Mark dirty" },
+  ],
+  inspected: [{ to: "dirty", label: "Mark dirty" }],
+};
 
-  const all = rooms.data ?? [];
+// ── Views ────────────────────────────────────────────────────────────
+type View = "todo" | "clean" | "inspected" | "all";
 
-  const counts = useMemo(() => {
-    const c: Record<string, number> = {
-      dirty: 0,
-      in_progress: 0,
-      clean: 0,
-      inspected: 0,
+const VIEWS: {
+  key: View;
+  label: string;
+  empty: string;
+  match: (r: BoardRoom) => boolean;
+}[] = [
+  { key: "todo", label: "To clean", empty: "Every room is clean", match: needsCleaning },
+  {
+    key: "clean",
+    label: "Clean",
+    empty: "No rooms waiting to be inspected",
+    match: (r) => r.housekeeping_status === "clean",
+  },
+  {
+    key: "inspected",
+    label: "Inspected",
+    empty: "No inspected rooms",
+    match: (r) => r.housekeeping_status === "inspected",
+  },
+  { key: "all", label: "All", empty: "No rooms yet", match: () => true },
+];
+
+interface Group {
+  label: string;
+  hint?: string;
+  rooms: BoardRoom[];
+}
+
+const byNumber = (a: BoardRoom, b: BoardRoom) =>
+  a.room_number.localeCompare(b.room_number, undefined, { numeric: true });
+
+// The order to work in: rooms a guest is waiting for, then what is under way,
+// then the empty ones, and last those nobody can clean until the guest is out.
+function workOrder(rooms: BoardRoom[], day: string): Group[] {
+  const first: BoardRoom[] = [];
+  const started: BoardRoom[] = [];
+  const empty: BoardRoom[] = [];
+  const occupied: BoardRoom[] = [];
+  const leaving: BoardRoom[] = [];
+  for (const r of rooms) {
+    if (r.housekeeping_status === "in_progress") started.push(r);
+    else if (isDueOut(r, day)) leaving.push(r);
+    else if (r.housekeeping_status !== "dirty") continue;
+    else if (occupantOf(r) !== null) occupied.push(r);
+    else if (isExpected(r, day)) first.push(r);
+    else empty.push(r);
+  }
+  return [
+    { label: "Clean first", hint: "a guest is on the way", rooms: first },
+    { label: "Being cleaned", rooms: started },
+    { label: "Empty rooms", rooms: empty },
+    { label: "Guest staying", hint: "knock first", rooms: occupied },
+    { label: "After check-out", hint: "the guest hasn't left yet", rooms: leaving },
+  ].filter((g) => g.rooms.length > 0);
+}
+
+function byFloor(rooms: BoardRoom[]): Group[] {
+  const m = new Map<number | null, BoardRoom[]>();
+  for (const r of rooms) {
+    const list = m.get(r.floor);
+    if (list) list.push(r);
+    else m.set(r.floor, [r]);
+  }
+  return [...m]
+    .sort(([a], [b]) => (a ?? Infinity) - (b ?? Infinity))
+    .map(([floor, list]) => ({
+      label: floor === null ? "No floor" : `Floor ${floor}`,
+      rooms: list,
+    }));
+}
+
+// What the person cleaning needs to know about the guest. No names: they don't
+// need them to do the room.
+function guestNote(r: BoardRoom, day: string): { text: string; urgent?: boolean } {
+  const expected = isExpected(r, day);
+  if (occupantOf(r) !== null) {
+    const out = r.occupant_check_out ?? r.check_out;
+    if (!isDueOut(r, day)) {
+      return {
+        text: out
+          ? `Guest staying until ${formatDateShort(out)}`
+          : "Guest in the room",
+      };
+    }
+    const leaving =
+      out && out < day
+        ? `Guest was due out ${formatDateShort(out)}`
+        : "Guest leaving today";
+    return expected
+      ? { text: `${leaving}, next guest arriving`, urgent: true }
+      : { text: leaving };
+  }
+  if (expected) {
+    return {
+      text: isArriving(r, day)
+        ? "Guest arriving today"
+        : `Guest was due ${formatDateShort(r.check_in)}`,
+      urgent: needsCleaning(r),
     };
-    for (const r of all) c[r.housekeeping_status] = (c[r.housekeeping_status] ?? 0) + 1;
-    return c;
-  }, [all]);
+  }
+  if (isBlocked(r)) {
+    return {
+      text: r.room_status === "out_of_order" ? "Out of order" : "Under maintenance",
+    };
+  }
+  return {
+    text: r.next_check_in
+      ? `Next guest ${formatDateShort(r.next_check_in)}`
+      : "No guest booked",
+  };
+}
 
-  const rows = useMemo(() => {
-    const q = query.trim().toLowerCase();
-    return all
-      .filter((r) => {
-        if (filter && r.housekeeping_status !== filter) return false;
-        if (q) {
-          const hay = `${r.room_number} ${r.room_type_name ?? ""}`.toLowerCase();
-          if (!hay.includes(q)) return false;
-        }
-        return true;
-      })
-      .sort(
-        (a, b) =>
-          (ORDER[a.housekeeping_status] ?? 9) -
-            (ORDER[b.housekeeping_status] ?? 9) ||
-          a.room_number.localeCompare(b.room_number, undefined, {
-            numeric: true,
-          }),
-      );
-  }, [all, filter, query]);
+interface Change {
+  id: string;
+  number: string;
+  from: HousekeepingStatus;
+  to: HousekeepingStatus;
+}
 
-  function setStatus(room: Room, to: HousekeepingStatus) {
-    setPendingId(room.id);
-    update.mutate(
-      { id: room.id, status: to },
-      { onSettled: () => setPendingId(null) },
-    );
+const UNDO_MS = 10_000;
+
+// ── Page ─────────────────────────────────────────────────────────────
+export function HousekeepingPage() {
+  const auth = useAuth();
+  const canManage = can(auth, "housekeeping", "manage");
+  const day = toApiDate(new Date());
+
+  // Left open on a phone all shift, so pick up check-outs without a reload.
+  const dashboard = useDashboard(60_000);
+  const board = dashboard.data?.roomBoard;
+
+  // View, floor and search live in the URL so a refresh keeps them.
+  const [params, setParams] = useSearchParams();
+  const view = VIEWS.find((v) => v.key === params.get("view")) ?? VIEWS[0];
+  const query = params.get("q") ?? "";
+  const viewBeforeSearch = useRef<View>("todo");
+
+  function show(next: { view?: View; q?: string; floor?: string }) {
+    const p = new URLSearchParams(params);
+    const put = (key: string, value: string, fallback: string) =>
+      value === fallback ? p.delete(key) : p.set(key, value);
+    if (next.view !== undefined) put("view", next.view, "todo");
+    if (next.q !== undefined) put("q", next.q, "");
+    if (next.floor !== undefined) put("floor", next.floor, "");
+    setParams(p, { replace: true });
+  }
+  // A search looks through every room, and clearing it goes back.
+  function search(q: string) {
+    if (q && !query) {
+      viewBeforeSearch.current = view.key;
+      show({ view: "all", q });
+    } else if (!q && query) {
+      show({ view: view.key === "all" ? viewBeforeSearch.current : view.key, q });
+    } else {
+      show({ q });
+    }
   }
 
+  const floors = useMemo(
+    () =>
+      [...new Set((board ?? []).map((r) => r.floor))]
+        .filter((f): f is number => f !== null)
+        .sort((a, b) => a - b),
+    [board],
+  );
+  const wanted = params.get("floor") ?? "";
+  const floor = floors.some((f) => String(f) === wanted) ? wanted : "";
+
+  const q = query.trim().toLowerCase();
+  const found = (board ?? [])
+    .filter(
+      (r) =>
+        (floor === "" || String(r.floor) === floor) &&
+        (q === "" ||
+          r.room_number.toLowerCase().startsWith(q) ||
+          r.room_type_name.toLowerCase().includes(q)),
+    )
+    .sort(byNumber);
+  const groups =
+    view.key === "todo"
+      ? workOrder(found, day)
+      : byFloor(found.filter(view.match));
+
+  // A wrong tap moves the room out of sight, so offer the way back.
+  const [change, setChange] = useState<Change | null>(null);
+  const undo = useUpdateHousekeeping();
+  useEffect(() => {
+    if (!change || undo.isPending || undo.isError) return;
+    const t = setTimeout(() => setChange(null), UNDO_MS);
+    return () => clearTimeout(t);
+  }, [change, undo.isPending, undo.isError]);
+
   return (
-    <div className="space-y-4">
+    // Header on the canvas; only the list inside the card scrolls.
+    <div className="flex h-full flex-col gap-3">
       <PageHeader
         title="Housekeeping"
-        description="Track and advance room cleaning across your property."
+        description="Which rooms to clean, in the order they're needed"
       />
 
-      {/* Status counts */}
-      <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-        {FLOW.map((s) => (
-          <button
-            key={s}
-            type="button"
-            onClick={() => setFilter((f) => (f === s ? "" : s))}
-            aria-pressed={filter === s}
-            className={cn(
-              "flex items-center justify-between rounded-3xl bg-card p-5 text-left shadow-panel transition-all duration-200 hover:-translate-y-0.5 hover:shadow-panel-hover",
-              filter === s && "ring-2 ring-primary/20",
-            )}
-          >
-            <div>
-              <div className="flex items-center gap-1.5 text-xs font-medium text-muted-foreground">
-                <span className={cn("h-2 w-2 rounded-full", META[s].dot)} />
-                {META[s].label}
-              </div>
-              <div
-                className={cn(
-                  "mt-1 text-2xl font-semibold tabular-nums",
-                  META[s].value,
-                )}
-              >
-                {rooms.isLoading ? "–" : (counts[s] ?? 0)}
-              </div>
+      {dashboard.isError && board && (
+        <StaleNotice
+          updatedAt={dashboard.dataUpdatedAt}
+          onRetry={() => void dashboard.refetch()}
+          retrying={dashboard.isFetching}
+        />
+      )}
+
+      <div className="relative flex min-h-0 flex-1 flex-col overflow-hidden rounded-3xl bg-card shadow-panel">
+        <div className="flex flex-col gap-3 border-b border-border px-3 pt-3 sm:px-4 lg:flex-row-reverse lg:items-center lg:justify-between lg:pt-0">
+          <div className="flex items-center gap-2">
+            <div className="relative min-w-0 flex-1 lg:w-48 lg:flex-none">
+              <Search className="pointer-events-none absolute left-2.5 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
+              <Input
+                type="search"
+                value={query}
+                onChange={(e) => search(e.target.value)}
+                placeholder="Room or type"
+                aria-label="Search all rooms by number or type"
+                className="h-9 w-full pl-8 shadow-none"
+              />
             </div>
-          </button>
-        ))}
-      </div>
-
-      {/* Search + filter chips */}
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="relative w-full sm:w-auto">
-          <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
-          <Input
-            value={query}
-            onChange={(e) => setQuery(e.target.value)}
-            placeholder="Search room or type…"
-            aria-label="Search rooms"
-            className="w-full pl-9 sm:w-72"
-          />
-        </div>
-        <div className="flex flex-wrap items-center gap-1.5">
-          <Chip active={filter === ""} onClick={() => setFilter("")} label="All" />
-          {FLOW.map((s) => (
-            <Chip
-              key={s}
-              active={filter === s}
-              onClick={() => setFilter(s)}
-              label={META[s].label}
-              dot={META[s].dot}
-            />
-          ))}
-        </div>
-      </div>
-
-      {rooms.isLoading ? (
-        <div className="flex min-h-[40vh] items-center justify-center rounded-3xl bg-card shadow-panel">
-          <CenteredSpinner label="Loading rooms…" />
-        </div>
-      ) : rooms.isError ? (
-        <ErrorBox message={(rooms.error as Error).message} />
-      ) : rows.length === 0 ? (
-        <div className="flex min-h-[40vh] flex-col items-center justify-center rounded-3xl bg-card text-center shadow-panel">
-          <Sparkles className="mb-3 h-8 w-8 text-muted-foreground" />
-          <p className="font-medium">
-            {all.length === 0 ? "No rooms yet" : "Nothing matches"}
-          </p>
-          <p className="mt-1 text-sm text-muted-foreground">
-            {all.length === 0
-              ? "Add rooms in Settings to manage housekeeping."
-              : "Try a different search or filter."}
-          </p>
-        </div>
-      ) : (
-        <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
-          {rows.map((room) => {
-            const meta = metaFor(room.housekeeping_status);
-            const step = nextStep(room.housekeeping_status);
-            const busy = pendingId === room.id;
-            const canFlagDirty =
-              room.housekeeping_status === "clean" ||
-              room.housekeeping_status === "inspected";
-            return (
-              <div
-                key={room.id}
-                className="flex flex-col rounded-2xl bg-card p-4 shadow-panel"
-              >
-                <div className="flex items-start justify-between gap-2">
-                  <div className="min-w-0">
-                    <div className="text-xl font-bold tracking-tight">
-                      {room.room_number}
-                    </div>
-                    <div className="truncate text-xs text-muted-foreground">
-                      {room.room_type_name ?? "—"}
-                      {room.floor != null && ` · Floor ${room.floor}`}
-                    </div>
-                  </div>
-                  <span
-                    className={cn(
-                      "inline-flex shrink-0 items-center gap-1.5 rounded-full px-2.5 py-0.5 text-xs font-medium ring-1 ring-inset",
-                      meta.pill,
-                    )}
-                  >
-                    <span className={cn("h-1.5 w-1.5 rounded-full", meta.dot)} />
-                    {meta.label}
-                  </span>
-                </div>
-
-                <div className="mt-4 flex items-center gap-2">
-                  {step && (
-                    <Button
-                      size="sm"
-                      disabled={busy}
-                      onClick={() => setStatus(room, step.to)}
-                    >
-                      {busy && <Spinner />}
-                      {step.label}
-                    </Button>
+            {floors.length > 1 && (
+              <div className="w-32 shrink-0">
+                <Select
+                  aria-label="Floor"
+                  value={floor}
+                  onChange={(e) => show({ floor: e.target.value })}
+                  className="h-9 shadow-none"
+                >
+                  <option value="">All floors</option>
+                  {floors.map((f) => (
+                    <option key={f} value={f}>
+                      Floor {f}
+                    </option>
+                  ))}
+                </Select>
+              </div>
+            )}
+          </div>
+          <div
+            role="group"
+            aria-label="Which rooms"
+            className="-mx-3 flex overflow-x-auto px-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden sm:-mx-4 sm:px-2 lg:mx-0 lg:-ml-2 lg:px-0"
+          >
+            {VIEWS.map((v) => {
+              const active = v.key === view.key;
+              return (
+                <button
+                  key={v.key}
+                  type="button"
+                  aria-pressed={active}
+                  onClick={() => show({ view: v.key })}
+                  className={cn(
+                    "flex shrink-0 items-center gap-1.5 whitespace-nowrap border-b-2 px-2.5 py-3 text-sm font-medium transition-colors focus-visible:rounded-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring lg:py-4",
+                    active
+                      ? "border-blue-600 text-foreground"
+                      : "border-transparent text-muted-foreground hover:text-foreground",
                   )}
-                  {room.housekeeping_status === "inspected" && (
-                    <span className="mr-auto text-sm text-muted-foreground">
-                      Ready for guests
+                >
+                  {v.label}
+                  {board && (
+                    <span className="text-xs font-normal tabular-nums text-muted-foreground">
+                      {found.filter(v.match).length}
                     </span>
                   )}
-                  {canFlagDirty && (
-                    <Button
-                      size="sm"
-                      variant="outline"
-                      disabled={busy}
-                      onClick={() => setStatus(room, "dirty")}
-                    >
-                      Flag dirty
-                    </Button>
-                  )}
-                </div>
-              </div>
-            );
-          })}
+                </button>
+              );
+            })}
+          </div>
         </div>
-      )}
+
+        {dashboard.isLoading ? (
+          <div className="flex flex-1 items-center justify-center">
+            <CenteredSpinner label="Loading rooms…" />
+          </div>
+        ) : !board ? (
+          <div className="flex flex-1 items-center justify-center">
+            <LoadError
+              title="Couldn't load rooms"
+              body="We can't show which rooms need cleaning right now. Check your connection and try again."
+              onRetry={() => void dashboard.refetch()}
+              retrying={dashboard.isFetching}
+            />
+          </div>
+        ) : groups.length === 0 ? (
+          <div className="flex flex-1 flex-col items-center justify-center gap-3 p-8 text-center">
+            <p className="text-sm text-muted-foreground">
+              {q
+                ? `No ${view.key === "all" ? "room" : `room under ${view.label}`} matches “${query.trim()}”${floor ? ` on floor ${floor}` : ""}.`
+                : `${view.empty}${floor ? ` on floor ${floor}` : ""}.`}
+            </p>
+            {q ? (
+              <Button variant="outline" size="sm" onClick={() => search("")}>
+                Clear search
+              </Button>
+            ) : (
+              floor && (
+                <Button
+                  variant="outline"
+                  size="sm"
+                  onClick={() => show({ floor: "" })}
+                >
+                  Show all floors
+                </Button>
+              )
+            )}
+          </div>
+        ) : (
+          <div
+            key={view.key}
+            className={cn("min-h-0 flex-1 overflow-y-auto", change && "pb-20")}
+          >
+            {groups.map((g) => (
+              <section key={g.label} aria-label={g.label}>
+                <h2 className="sticky top-0 z-10 border-b border-border bg-[#f8f9fb] px-4 py-2.5 text-xs font-semibold">
+                  {g.label}
+                  <span className="ml-2 font-normal text-muted-foreground">
+                    {g.rooms.length}
+                    {g.hint && ` · ${g.hint}`}
+                  </span>
+                </h2>
+                <ul>
+                  {g.rooms.map((r) => (
+                    <RoomRow
+                      key={r.room_id}
+                      room={r}
+                      day={day}
+                      canManage={canManage}
+                      // Nothing to do yet: check-out marks it dirty by itself.
+                      waiting={view.key === "todo" && !needsCleaning(r)}
+                      onChanged={(c) => {
+                        undo.reset();
+                        setChange(c);
+                      }}
+                    />
+                  ))}
+                </ul>
+              </section>
+            ))}
+          </div>
+        )}
+
+        {change && (
+          <div
+            role="status"
+            className="absolute inset-x-3 bottom-3 z-20 mx-auto flex max-w-md items-center justify-between gap-3 rounded-2xl bg-primary py-2 pl-4 pr-2 text-sm text-primary-foreground shadow-xl"
+          >
+            <span>
+              {undo.isError
+                ? `Couldn't undo room ${change.number}: ${undo.error.message}`
+                : `Room ${change.number}: ${META[change.to].label.toLowerCase()}`}
+            </span>
+            <button
+              type="button"
+              disabled={undo.isPending}
+              onClick={() =>
+                undo.mutate(
+                  { id: change.id, status: change.from },
+                  { onSuccess: () => setChange(null) },
+                )
+              }
+              className="inline-flex min-h-[2.5rem] shrink-0 items-center gap-1.5 rounded-xl px-3 font-semibold hover:bg-white/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white"
+            >
+              {undo.isPending && <Spinner />}
+              {undo.isError ? "Try again" : "Undo"}
+            </button>
+          </div>
+        )}
+      </div>
     </div>
   );
 }
 
-function Chip({
-  active,
-  onClick,
-  label,
-  dot,
+// ── One room ─────────────────────────────────────────────────────────
+function RoomRow({
+  room,
+  day,
+  canManage,
+  waiting,
+  onChanged,
 }: {
-  active: boolean;
-  onClick: () => void;
-  label: string;
-  dot?: string;
+  room: BoardRoom;
+  day: string;
+  canManage: boolean;
+  waiting: boolean;
+  onChanged: (c: Change) => void;
 }) {
+  const update = useUpdateHousekeeping();
+  const status = room.housekeeping_status as HousekeepingStatus;
+  const meta = waiting
+    ? { label: "Waiting", pill: "bg-slate-100 text-slate-700" }
+    : (META[status] ?? {
+        label: room.housekeeping_status,
+        pill: "bg-slate-100 text-slate-700",
+      });
+  const note = guestNote(room, day);
+  const steps = canManage && !waiting ? (STEPS[status] ?? []) : [];
+  const busy = update.isPending ? update.variables.status : null;
+
   return (
-    <button
-      type="button"
-      onClick={onClick}
-      aria-pressed={active}
-      className={cn(
-        "flex items-center gap-1.5 rounded-full border px-3 py-1.5 text-sm font-medium transition-colors",
-        active
-          ? "border-transparent bg-primary text-primary-foreground"
-          : "border-border text-muted-foreground hover:bg-accent hover:text-foreground",
+    <li className="border-b border-border px-4 py-3 text-sm sm:flex sm:items-center sm:gap-4">
+      <div className="flex min-w-0 flex-1 items-start gap-3 sm:items-center sm:gap-4">
+        <div className="w-14 shrink-0 text-xl font-semibold tabular-nums">
+          {room.room_number}
+        </div>
+        <div className="min-w-0 flex-1">
+          <div
+            className={cn(
+              note.urgent ? "font-semibold text-blue-800" : "font-medium",
+            )}
+          >
+            {note.text}
+          </div>
+          <div className="truncate text-xs text-muted-foreground">
+            {room.room_type_name}
+            {room.floor != null && ` · Floor ${room.floor}`}
+          </div>
+        </div>
+        <span
+          className={cn(
+            "shrink-0 rounded-full px-2.5 py-1 text-center text-xs font-medium sm:w-28",
+            meta.pill,
+          )}
+        >
+          {meta.label}
+        </span>
+      </div>
+
+      {steps.length > 0 && (
+        // Full-width on a phone: easy to hit with one hand, or a glove.
+        <div className="mt-3 flex gap-2 sm:mt-0 sm:w-[17rem] sm:shrink-0 sm:justify-end">
+          {steps.map((s, i) => (
+            <Button
+              key={s.to}
+              size="sm"
+              variant={i === 0 && needsCleaning(room) ? "default" : "outline"}
+              disabled={update.isPending}
+              aria-label={`${s.label}, room ${room.room_number}`}
+              onClick={() =>
+                update.mutate(
+                  { id: room.room_id, status: s.to },
+                  {
+                    onSuccess: () =>
+                      onChanged({
+                        id: room.room_id,
+                        number: room.room_number,
+                        from: status,
+                        to: s.to,
+                      }),
+                  },
+                )
+              }
+              className="h-11 flex-1 sm:h-8 sm:flex-none"
+            >
+              {busy === s.to && <Spinner />}
+              {s.label}
+            </Button>
+          ))}
+        </div>
       )}
-    >
-      {dot && <span className={cn("h-2 w-2 rounded-full", dot)} />}
-      {label}
-    </button>
+      {waiting && canManage && (
+        <div aria-hidden className="hidden w-[17rem] shrink-0 sm:block" />
+      )}
+      <ActionError error={update.error} />
+    </li>
   );
 }
