@@ -37,6 +37,7 @@ describe("users & permissions", () => {
   });
 
   let staffId: string;
+  let staffHeaders: { authorization: string };
 
   it("creates a general user with a permission matrix", async () => {
     const res = await app.inject({
@@ -122,6 +123,7 @@ describe("users & permissions", () => {
     });
     const staffToken = JSON.parse(verify.body).token;
     const staffAuth = { authorization: `Bearer ${staffToken}` };
+    staffHeaders = staffAuth;
 
     // rooms:manage is required to create a room → denied.
     const createRoom = await app.inject({
@@ -139,6 +141,52 @@ describe("users & permissions", () => {
       headers: staffAuth,
     });
     expect(list.statusCode).toBe(200);
+  });
+
+  it("hides what bookings have paid without payments:view", async () => {
+    const post = async (url: string, payload: object) =>
+      JSON.parse(
+        (await app.inject({ method: "POST", url, headers: auth(), payload })).body,
+      );
+    const type = await post("/room-types", { name: "Std", maxOccupancy: 2 });
+    const room = await post("/rooms", { roomTypeId: type.id, roomNumber: "901" });
+    const guest = await post("/guests", { firstName: "Pay", lastName: "Check" });
+    const booking = await post("/reservations", {
+      guestId: guest.id,
+      rooms: [
+        {
+          roomId: room.id,
+          rateCents: 9000,
+          checkIn: "2027-05-01",
+          checkOut: "2027-05-02",
+        },
+      ],
+    });
+    await post("/payments", {
+      reservationId: booking.id,
+      amountCents: 4000,
+      method: "cash",
+    });
+
+    const paidAs = async (permissions: object) => {
+      await app.inject({
+        method: "PATCH",
+        url: `/users/${staffId}`,
+        headers: auth(),
+        payload: { permissions },
+      });
+      const res = await app.inject({
+        method: "GET",
+        url: "/reservations",
+        headers: staffHeaders,
+      });
+      expect(res.statusCode).toBe(200);
+      return JSON.parse(res.body)[0].paid_cents;
+    };
+    expect(await paidAs({ reservations: { view: true } })).toBeNull();
+    expect(
+      await paidAs({ reservations: { view: true }, payments: { view: true } }),
+    ).toBe(4000);
   });
 
   it("removes a member", async () => {

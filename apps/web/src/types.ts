@@ -15,7 +15,8 @@ export type ReservationSummaryStatus =
   | "confirmed"
   | "active"
   | "checked_out"
-  | "cancelled";
+  | "cancelled"
+  | "no_show";
 
 export interface AuthHotel {
   id: string;
@@ -63,6 +64,21 @@ export interface ReservationListItem {
   check_in: string | null;
   check_out: string | null;
   status: ReservationSummaryStatus;
+  // Absent while an older API is still being replaced by this version.
+  rooms?: ReservationListRoom[];
+  // Null when this user may not see payments.
+  paid_cents?: number | null;
+}
+
+// One room of a booking, as the reservations list needs it.
+export interface ReservationListRoom {
+  id: string;
+  room_id: string;
+  room_number: string;
+  housekeeping_status: string;
+  status: ReservationRoomStatus;
+  check_in: string;
+  check_out: string;
 }
 
 // A single room-stay inside a reservation.

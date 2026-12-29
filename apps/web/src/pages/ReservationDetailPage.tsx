@@ -1,5 +1,5 @@
 import { useEffect, useState, type FormEvent } from "react";
-import { Link, useParams } from "react-router-dom";
+import { Link, useLocation, useParams } from "react-router-dom";
 import { ArrowLeft, BedDouble, StickyNote, User, Wallet } from "lucide-react";
 import { PageHeader } from "../components/Layout";
 import {
@@ -122,9 +122,11 @@ export function ReservationDetailPage() {
 }
 
 function BackLink() {
+  // The list passes its view and search along, so Back returns to them.
+  const list = (useLocation().state as { list?: string } | null)?.list ?? "";
   return (
     <Link
-      to="/reservations"
+      to={`/reservations${list}`}
       className="inline-flex items-center gap-1.5 text-sm text-muted-foreground hover:text-foreground"
     >
       <ArrowLeft className="h-4 w-4" />

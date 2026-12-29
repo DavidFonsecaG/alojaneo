@@ -16,7 +16,7 @@ const CONFIG: Record<AnyStatus, { label: string; dot: string; pill: string }> = 
     pill: "bg-blue-50 text-blue-700 ring-blue-600/10",
   },
   active: {
-    label: "Check In",
+    label: "In-house",
     dot: "bg-emerald-500",
     pill: "bg-emerald-50 text-emerald-700 ring-emerald-600/10",
   },
