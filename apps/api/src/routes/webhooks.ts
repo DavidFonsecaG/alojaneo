@@ -33,6 +33,10 @@ export async function webhookRoutes(app: FastifyInstance) {
       if (!hotel) return reply.code(404).send({ error: "Unknown webhook" });
 
       const adapter = await getPaymentAdapter(hotel.id);
+      // No gateway connected right now: ask the sender to try again later.
+      if (!adapter) {
+        return reply.code(503).send({ error: "Payments are not connected" });
+      }
       const cfg = await getHotelPaymentConfig(hotel.id);
 
       const headers: Record<string, string> = {};

@@ -140,7 +140,7 @@ export async function paymentRoutes(app: FastifyInstance) {
       // Round-trip to the gateway only for charges it processed.
       const adapter = await getPaymentAdapter(req.hotelId);
       let refundTxId = charge.provider_tx_id ?? charge.reference ?? null;
-      if ((charge.provider ?? charge.method) === adapter.name) {
+      if (adapter && (charge.provider ?? charge.method) === adapter.name) {
         const refund = await adapter.refund(
           charge.provider_tx_id ?? charge.reference ?? "",
           refundAmount,

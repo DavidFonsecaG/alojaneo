@@ -57,7 +57,7 @@ export async function publicBookingRoutes(app: FastifyInstance) {
     const [hotel] = await sqlUnscoped`
       select name, slug, currency, banner_url, banner_position, accent_color,
              deposit_policy_type, deposit_percentage,
-             payment_provider, payment_public_key, payment_enabled
+             id, payment_public_key
       from hotels
       where slug = ${hotelSlug} and status = 'active'
     `;
@@ -69,7 +69,9 @@ export async function publicBookingRoutes(app: FastifyInstance) {
     // Only token gateways need a client-side SDK + card fields; the public key
     // is safe to publish. The private key / webhook token never leave the API.
     const tokenProviders = ["kushki"];
-    const paymentEnabled = !!hotel.payment_enabled;
+    // Null when the hotel can't charge cards: guests then pay at the property,
+    // whatever the deposit policy says.
+    const gateway = await getPaymentAdapter(hotel.id);
 
     return {
       name: hotel.name,
@@ -80,16 +82,15 @@ export async function publicBookingRoutes(app: FastifyInstance) {
       accentColor: hotel.accent_color,
       // What the guest pays up front, so checkout can show it before booking.
       deposit: {
-        type: hotel.deposit_policy_type,
-        percentage: hotel.deposit_percentage,
+        type: gateway ? hotel.deposit_policy_type : "none",
+        percentage: gateway ? hotel.deposit_percentage : null,
       },
       payment: {
-        provider: hotel.payment_provider ?? "mock",
+        provider: gateway?.name ?? null,
         publicKey: hotel.payment_public_key ?? null,
-        enabled: paymentEnabled,
+        enabled: !!gateway,
         // True when the booking engine must collect a card + tokenise it.
-        tokenRequired:
-          paymentEnabled && tokenProviders.includes(hotel.payment_provider),
+        tokenRequired: !!gateway && tokenProviders.includes(gateway.name),
         // Drives the SDK's inTestEnvironment flag (UAT vs. production).
         test: paymentsTestMode,
       },
@@ -379,9 +380,10 @@ export async function publicBookingRoutes(app: FastifyInstance) {
 
     // ── Deposit / payment ──────────────────────────────────────────────
     // The reservation exists; now collect the up-front deposit (if the hotel
-    // requires one) through the configured gateway. For a real gateway this
-    // starts a redirect flow (status "pending") finished by confirm-payment;
-    // the mock settles instantly ("completed").
+    // requires one) through the hotel's gateway: either charged on the spot
+    // ("completed") or through a redirect ("pending") finished by
+    // confirm-payment. Without a gateway nobody can be charged, so the booking
+    // stands and the whole stay is due at the property.
     const totalCents = result.totalAmountCents as number;
     const currency = result.currency ?? hotel.currency ?? "USD";
     const depositCents = computeDepositCents(
@@ -405,8 +407,8 @@ export async function publicBookingRoutes(app: FastifyInstance) {
     };
     let redirectUrl: string | null = null;
 
-    if (depositCents > 0) {
-      const adapter = await getPaymentAdapter(hotelId);
+    const adapter = depositCents > 0 ? await getPaymentAdapter(hotelId) : null;
+    if (adapter) {
       const returnUrl = `${bookingBaseUrl()}/${hotelSlug}?pay_return=${result.reservationId}`;
       const intent = await adapter.createIntent({
         reservationId: result.reservationId,
@@ -499,7 +501,7 @@ export async function publicBookingRoutes(app: FastifyInstance) {
       // redundant gateway round-trip, and fetch the amount for confirm().
       const [pre] = await withTenant(hotel.id, (tx) =>
         tx`
-          select p.status, p.amount_cents, p.currency, r.booking_ref
+          select p.status, p.amount_cents, p.currency, p.provider, r.booking_ref
           from payments p
           join reservations r on r.id = p.reservation_id
           where p.reservation_id = ${reservationId}
@@ -515,7 +517,16 @@ export async function publicBookingRoutes(app: FastifyInstance) {
         return reply.code(409).send({ error: `Payment is ${pre.status}` });
       }
 
+      // Only the gateway that took the payment can confirm it. If the hotel has
+      // disconnected or switched it since, leave the payment pending.
       const adapter = await getPaymentAdapter(hotel.id);
+      if (!adapter || adapter.name !== pre.provider) {
+        return reply.code(503).send({
+          error:
+            "We can't check your payment right now. Contact the hotel before you pay again.",
+          bookingRef: pre.booking_ref,
+        });
+      }
       const confirmed = await adapter.confirm({
         clientTxId: body.clientTxId,
         providerTxId: body.providerTxId,
