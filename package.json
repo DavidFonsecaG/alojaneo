@@ -8,6 +8,7 @@
     "dev:booking": "pnpm --filter @alojaneo/booking dev",
     "dev:admin": "pnpm --filter @alojaneo/admin dev",
     "test": "pnpm --filter @alojaneo/api test",
+    "test:e2e": "pnpm --filter @alojaneo/web test:e2e",
     "db:migrate": "pnpm --filter @alojaneo/db migrate"
   },
   "devDependencies": {

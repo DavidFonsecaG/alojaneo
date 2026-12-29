@@ -20,6 +20,7 @@ import { useDashboard } from "../lib/dashboard";
 import { formatDateShort, toApiDate } from "../lib/format";
 import { can } from "../lib/permissions";
 import { useUpdateHousekeeping, type HousekeepingStatus } from "../lib/setup";
+import { useSetupButtonClearance } from "../lib/onboarding";
 import { cn } from "../lib/utils";
 import type { DashboardRoomBoardItem as BoardRoom } from "../types";
 
@@ -243,6 +244,7 @@ export function HousekeepingPage() {
   // A wrong tap moves the room out of sight, so offer the way back.
   const [change, setChange] = useState<Change | null>(null);
   const undo = useUpdateHousekeeping();
+  const clearSetupButton = useSetupButtonClearance();
   useEffect(() => {
     if (!change || undo.isPending || undo.isError) return;
     const t = setTimeout(() => setChange(null), UNDO_MS);
@@ -368,7 +370,7 @@ export function HousekeepingPage() {
         ) : (
           <div
             key={view.key}
-            className={cn("min-h-0 flex-1 overflow-y-auto", change && "pb-20")}
+            className={cn("setup-button-space min-h-0 flex-1 overflow-y-auto", change && "pb-20")}
           >
             {groups.map((g) => (
               <section key={g.label} aria-label={g.label}>
@@ -402,6 +404,7 @@ export function HousekeepingPage() {
 
         {change && (
           <div
+            ref={clearSetupButton}
             role="status"
             className="absolute inset-x-3 bottom-3 z-20 mx-auto flex max-w-md items-center justify-between gap-3 rounded-2xl bg-primary py-2 pl-4 pr-2 text-sm text-primary-foreground shadow-xl"
           >

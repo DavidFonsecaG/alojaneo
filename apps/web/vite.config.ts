@@ -17,7 +17,8 @@ export default defineConfig({
     port: 5173,
     proxy: {
       "/api": {
-        target: "http://localhost:3001",
+        // The browser tests run their own API (see playwright.config.ts).
+        target: process.env.API_PROXY_TARGET ?? "http://localhost:3001",
         changeOrigin: true,
         rewrite: (p) => p.replace(/^\/api/, ""),
       },

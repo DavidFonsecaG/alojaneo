@@ -151,6 +151,7 @@ export function RatePlansSetup() {
           />
         </div>
         <Button
+          data-onboarding="add-rate"
           size="sm"
           className="shrink-0"
           onClick={() => setForm({ typeId: types[0].id })}
@@ -170,7 +171,7 @@ export function RatePlansSetup() {
           </Button>
         </div>
       ) : (
-        <div className="min-h-0 flex-1 overflow-y-auto">
+        <div className="setup-button-space min-h-0 flex-1 overflow-y-auto">
           <div
             aria-hidden
             className={cn(

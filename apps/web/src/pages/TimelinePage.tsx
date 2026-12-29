@@ -508,7 +508,7 @@ export function TimelinePage() {
             key="grid"
             ref={measureRef}
             className={cn(
-              "min-h-0 flex-1 overflow-y-auto",
+              "setup-button-space min-h-0 flex-1 overflow-y-auto",
               fits ? "overflow-x-hidden" : "overflow-x-auto",
             )}
           >
@@ -654,7 +654,7 @@ export function TimelinePage() {
         )}
 
         {/* Colour key */}
-        <div className="flex flex-wrap items-center gap-x-4 gap-y-1 border-t border-border px-4 py-2 text-xs text-muted-foreground">
+        <div className="setup-button-inset flex flex-wrap items-center gap-x-4 gap-y-1 border-t border-border px-4 py-2 text-xs text-muted-foreground">
           {Object.values(LOOKS).map((l) => (
             <span key={l.label} className="inline-flex items-center gap-1.5">
               <span

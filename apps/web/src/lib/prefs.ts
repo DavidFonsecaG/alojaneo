@@ -33,6 +33,13 @@ const listeners = new Set<() => void>();
 export function applyPrefs(p: UiPrefs = current) {
   document.documentElement.dataset.reduceMotion = p.reduceMotion ? "true" : "false";
 }
+// For motion that CSS can't reach.
+export function prefersReducedMotion(): boolean {
+  return (
+    current.reduceMotion ||
+    window.matchMedia("(prefers-reduced-motion: reduce)").matches
+  );
+}
 applyPrefs(current); // apply on first import, before React mounts
 
 export function setPref<K extends keyof UiPrefs>(key: K, value: UiPrefs[K]) {

@@ -4,6 +4,7 @@ import {
   Bell,
   ChevronsUpDown,
   ExternalLink,
+  ListChecks,
   LogOut,
   Settings,
   UserCog,
@@ -15,6 +16,8 @@ import { useAuth } from "../lib/auth";
 import { useMe } from "../lib/setup";
 import { useDashboard } from "../lib/dashboard";
 import { useUiPrefs } from "../lib/prefs";
+import { useI18n } from "../lib/i18n";
+import { openOnboarding, useOnboarding } from "../lib/onboarding";
 import { cn } from "../lib/utils";
 import type { DashboardData } from "../types";
 
@@ -35,6 +38,8 @@ function prettyRole(role?: string): string {
 export function AccountMenu({ collapsed }: { collapsed: boolean }) {
   const { user, logout } = useAuth();
   const me = useMe();
+  const onboarding = useOnboarding();
+  const { t, lang } = useI18n();
   const navigate = useNavigate();
   const [settingsOpen, setSettingsOpen] = useState(false);
   const isAdmin = user?.role === "admin";
@@ -51,6 +56,7 @@ export function AccountMenu({ collapsed }: { collapsed: boolean }) {
           type="button"
           onClick={toggle}
           aria-label="Account menu"
+          data-account-menu
           className={cn(
             "flex h-11 items-center gap-2.5 rounded-xl text-sm font-medium transition-colors hover:bg-neutral-200",
             collapsed ? "w-11 justify-center px-0" : "w-full px-2",
@@ -96,6 +102,17 @@ export function AccountMenu({ collapsed }: { collapsed: boolean }) {
           >
             Account settings
           </MenuItem>
+          {!!onboarding.data?.steps.length && (
+            <MenuItem
+              icon={<ListChecks className="h-4 w-4" />}
+              onClick={() => {
+                close();
+                openOnboarding();
+              }}
+            >
+              <span lang={lang}>{t("onboarding.title")}</span>
+            </MenuItem>
+          )}
           {me.data?.hotelSlug && (
             <MenuItem
               icon={<ExternalLink className="h-4 w-4" />}

@@ -99,12 +99,16 @@ export function UsersSettings() {
             ? "Only you can sign in"
             : `${users.data.length} people can sign in`}
         </p>
-        <Button size="sm" onClick={() => setForm("new")}>
+        <Button
+          size="sm"
+          data-onboarding="add-person"
+          onClick={() => setForm("new")}
+        >
           <UserPlus className="h-4 w-4" />
           Add person
         </Button>
       </div>
-      <ul className="min-h-0 flex-1 overflow-y-auto">
+      <ul className="setup-button-space min-h-0 flex-1 overflow-y-auto">
         {users.data.map((m) => {
           const isSelf = m.user_id === user?.userId;
           return (

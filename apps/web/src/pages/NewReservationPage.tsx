@@ -213,7 +213,7 @@ export function NewReservationPage() {
         description="Create a booking for a guest"
       />
 
-      <div>
+      <div className="setup-button-space">
         <Link
           to="/reservations"
           className="inline-flex items-center gap-1.5 text-sm text-muted-foreground hover:text-foreground"
@@ -224,7 +224,7 @@ export function NewReservationPage() {
 
         {noRooms ? (
           <div className="mt-4">
-            <ErrorBox message="No rooms exist yet. Add rooms on the Rooms page before creating a reservation." />
+            <ErrorBox message="No rooms exist yet. Add rooms in Settings before creating a reservation." />
           </div>
         ) : (
           <form onSubmit={onSubmit} className="mt-4 grid gap-6 lg:grid-cols-3">
@@ -248,6 +248,7 @@ export function NewReservationPage() {
                     <span className="text-muted-foreground">·</span>
                     <button
                       type="button"
+                      data-onboarding="reservation-guest"
                       onClick={() => setGuestMode("new")}
                       className={
                         guestMode === "new"

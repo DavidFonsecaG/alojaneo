@@ -148,7 +148,7 @@ export function BookingPageSettings({
 
   return (
     <>
-      <div className="min-h-0 flex-1 overflow-y-auto">
+      <div className="setup-button-space min-h-0 flex-1 overflow-y-auto">
         <SettingsSection
           title="Your link"
           description="Share it with guests so they can book directly with you."
@@ -204,6 +204,7 @@ export function BookingPageSettings({
                 type="button"
                 variant="outline"
                 size="sm"
+                data-onboarding="banner-photo"
                 onClick={() => fileInput.current?.click()}
               >
                 <Upload className="h-4 w-4" />

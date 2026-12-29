@@ -2,6 +2,7 @@ import { useEffect, useState, type ReactNode } from "react";
 import { Check, Copy } from "lucide-react";
 import { Button } from "./ui/button";
 import { Spinner } from "./ui/spinner";
+import { useSetupButtonClearance } from "../lib/onboarding";
 
 // One topic on a settings form: what it is on the left, its controls on the
 // right (stacked below `lg`).
@@ -47,6 +48,7 @@ export function SaveBar({
   onDiscard: () => void;
 }) {
   const [showSaved, setShowSaved] = useState(false);
+  const clearSetupButton = useSetupButtonClearance();
   useEffect(() => {
     if (!saved) return;
     setShowSaved(true);
@@ -56,7 +58,10 @@ export function SaveBar({
 
   if (!dirty && !showSaved) return null;
   return (
-    <div className="flex min-h-[3.75rem] flex-wrap items-center justify-between gap-x-4 gap-y-2 border-t border-border bg-card px-4 py-3 sm:px-6">
+    <div
+      ref={clearSetupButton}
+      className="flex min-h-[3.75rem] flex-wrap items-center justify-between gap-x-4 gap-y-2 border-t border-border bg-card px-4 py-3 sm:px-6"
+    >
       {dirty ? (
         <>
           {error ? (
