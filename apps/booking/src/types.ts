@@ -47,6 +47,14 @@ export interface AvailabilityItem {
   ratePlans: AvailabilityRatePlan[];
 }
 
+// One chosen room + rate plan. Several lines are allowed, including repeats of
+// the same type: the API books one room per line.
+export interface CartLine {
+  key: string;
+  item: AvailabilityItem;
+  ratePlan: AvailabilityRatePlan;
+}
+
 // Search parameters that drive availability.
 export interface SearchParams {
   checkIn: string; // YYYY-MM-DD

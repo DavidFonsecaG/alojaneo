@@ -5,7 +5,7 @@ import {
   useState,
   type ChangeEvent,
 } from "react";
-import { BedDouble, ExternalLink, Trash2, Upload } from "lucide-react";
+import { ExternalLink, Trash2, Upload } from "lucide-react";
 import { CopyButton, SaveBar, SettingsSection } from "./SettingsParts";
 import { LoadError } from "./States";
 import { Button, buttonVariants } from "./ui/button";
@@ -13,24 +13,17 @@ import { Field } from "./ui/field";
 import { Input } from "./ui/input";
 import { CenteredSpinner } from "./ui/spinner";
 import { useHotelProfile, useUpdateHotelProfile } from "../lib/setup";
+import { photoToJpeg } from "../lib/image";
 import { cn } from "../lib/utils";
 
 const BOOKING_URL =
   import.meta.env.VITE_BOOKING_URL || "http://localhost:5174";
 
 // The booking page's own color until a hotel picks one.
-const DEFAULT_ACCENT = "#171717";
+const DEFAULT_ACCENT = "#15233F";
 const DEFAULT_POSITION = 50;
-const MAX_BANNER_BYTES = 4 * 1024 * 1024;
-
-function fileToDataUrl(file: File): Promise<string> {
-  return new Promise((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onload = () => resolve(reader.result as string);
-    reader.onerror = () => reject(reader.error);
-    reader.readAsDataURL(file);
-  });
-}
+// Wide enough to stay sharp across a large screen.
+const BANNER_MAX_SIDE = 2400;
 
 // Same rule as the booking page (apps/booking/src/lib/color.ts).
 function textOn(hex: string): string {
@@ -89,17 +82,11 @@ export function BookingPageSettings({
     const file = e.target.files?.[0];
     e.target.value = ""; // allow picking the same file again
     if (!file) return;
-    if (!file.type.startsWith("image/")) {
-      setFileError("That file isn't an image.");
-    } else if (file.size > MAX_BANNER_BYTES) {
-      setFileError("That image is over 4 MB. Choose a smaller one.");
-    } else {
-      try {
-        setBanner(await fileToDataUrl(file));
-        setFileError(null);
-      } catch {
-        setFileError("Couldn't read that image. Try another one.");
-      }
+    try {
+      setBanner(await photoToJpeg(file, BANNER_MAX_SIDE));
+      setFileError(null);
+    } catch (err) {
+      setFileError((err as Error).message);
     }
   }
 
@@ -196,7 +183,7 @@ export function BookingPageSettings({
               <input
                 ref={fileInput}
                 type="file"
-                accept="image/jpeg,image/png,image/webp,image/gif"
+                accept="image/*"
                 onChange={(e) => void pickFile(e)}
                 className="hidden"
               />
@@ -223,7 +210,7 @@ export function BookingPageSettings({
               )}
             </div>
             <p className="text-xs text-muted-foreground">
-              A wide photo works best, about 1600 × 500. Up to 4 MB.
+              A wide photo works best, at least 1600 pixels across.
             </p>
             {fileError && (
               <p role="alert" className="text-sm text-destructive">
@@ -310,27 +297,32 @@ function Preview({
       className="overflow-hidden rounded-2xl border border-border bg-background"
     >
       <div
-        className="flex items-center gap-2 px-4 py-3"
-        style={{ backgroundColor: color, color: on }}
+        className={cn(
+          "relative flex items-end px-4 pb-9",
+          banner ? "h-40 bg-neutral-800 text-white" : "h-24",
+        )}
+        style={banner ? undefined : { backgroundColor: color, color: on }}
       >
-        <BedDouble className="h-5 w-5 shrink-0" />
-        <span className="truncate text-sm font-semibold">
+        {banner && (
+          <>
+            <img
+              src={banner}
+              alt=""
+              style={{ objectPosition: `center ${position}%` }}
+              className="absolute inset-0 h-full w-full object-cover"
+            />
+            <div className="absolute inset-0 bg-gradient-to-t from-black/75 via-black/20 to-transparent" />
+          </>
+        )}
+        <span className="relative truncate text-xl font-semibold tracking-tight">
           {name || "Your hotel's name"}
         </span>
       </div>
-      {banner && (
-        <img
-          src={banner}
-          alt=""
-          style={{ objectPosition: `center ${position}%` }}
-          className="h-36 w-full object-cover"
-        />
-      )}
-      <div className={cn("px-4 pb-4", banner ? "relative -mt-6" : "pt-4")}>
+      <div className="relative -mt-5 px-4 pb-4">
         <div className="flex items-center justify-between gap-3 rounded-xl bg-card p-3 text-xs text-muted-foreground shadow-panel">
           <span>Check-in, check-out, guests</span>
           <span
-            className="shrink-0 rounded-lg px-3 py-1.5 font-medium"
+            className="shrink-0 rounded-full px-3 py-1.5 font-medium"
             style={{ backgroundColor: color, color: on }}
           >
             Search

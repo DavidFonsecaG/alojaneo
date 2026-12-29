@@ -4,24 +4,24 @@
 
 @layer base {
   :root {
-    /* Same neutral palette as the staff app so the brand reads consistently.
-       --primary (ink) drives the main CTAs; --ring (blue) is the focus accent. */
-    --background: 0 0% 98%;
+    /* Neutral page with white cards. --primary is Alojaneo navy until the
+       hotel's own accent color replaces it (BookingPage). */
+    --background: 220 20% 96%;
     --foreground: 0 0% 9%;
     --card: 0 0% 100%;
     --card-foreground: 0 0% 9%;
-    --primary: 0 0% 9%;
+    --primary: 220 50% 16%;
     --primary-foreground: 0 0% 100%;
     --secondary: 0 0% 96%;
     --secondary-foreground: 0 0% 9%;
-    --muted: 0 0% 96%;
-    --muted-foreground: 0 0% 45%;
+    --muted: 220 14% 95%;
+    --muted-foreground: 220 8% 40%;
     --accent: 0 0% 94%;
     --accent-foreground: 0 0% 9%;
     --destructive: 0 72% 51%;
     --destructive-foreground: 0 0% 100%;
     --border: 0 0% 90%;
-    --input: 0 0% 90%;
+    --input: 220 10% 82%;
     --ring: 217 91% 60%;
     --radius: 0.5rem;
     /* The scrollbar keeps this fixed neutral ink even when a hotel's accent

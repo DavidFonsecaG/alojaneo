@@ -77,8 +77,13 @@
     iframe.style.height = cfg.minHeight + "px";
     window.addEventListener("message", function (e) {
       if (e.origin !== origin) return;
-      if (!e.data || e.data.type !== "alojaneo:resize") return;
-      if (e.source !== iframe.contentWindow) return;
+      if (e.source !== iframe.contentWindow || !e.data) return;
+      // A new step starts at the top of the frame, which may be off screen.
+      if (e.data.type === "alojaneo:scroll-to-start") {
+        if (iframe.getBoundingClientRect().top < 0) iframe.scrollIntoView();
+        return;
+      }
+      if (e.data.type !== "alojaneo:resize") return;
       iframe.style.height = Math.max(cfg.minHeight, e.data.height) + "px";
     });
   }

@@ -54,6 +54,13 @@ export default {
           foreground: "hsl(var(--card-foreground))",
         },
       },
+      boxShadow: {
+        // Same soft card lift as the staff app; `pop` is for what floats above
+        // the page (calendar, dialogs).
+        panel:
+          "0 1px 3px 0 rgb(16 24 40 / 0.10), 0 1px 2px -1px rgb(16 24 40 / 0.10)",
+        pop: "0 8px 48px rgb(16 24 40 / 0.24)",
+      },
       borderRadius: {
         lg: "var(--radius)",
         md: "calc(var(--radius) - 2px)",
