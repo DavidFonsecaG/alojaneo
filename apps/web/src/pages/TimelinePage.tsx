@@ -1,23 +1,25 @@
 import { useCallback, useMemo, useRef, useState } from "react";
-import { useNavigate } from "react-router-dom";
+import { Link } from "react-router-dom";
 import {
+  AlertCircle,
   CalendarDays,
   ChevronDown,
   ChevronLeft,
   ChevronRight,
-  ChevronsLeft,
-  ChevronsRight,
   Plus,
   Search,
+  Sparkles,
 } from "lucide-react";
-import { Button } from "../components/ui/button";
-import { Input, Select } from "../components/ui/input";
+import { Button, buttonVariants } from "../components/ui/button";
+import { Input } from "../components/ui/input";
 import { CenteredSpinner } from "../components/ui/spinner";
 import { PageHeader } from "../components/Layout";
 import { LoadError, StaleNotice } from "../components/States";
+import { useAuth } from "../lib/auth";
+import { can } from "../lib/permissions";
 import { useRooms } from "../lib/setup";
-import { useTimeline } from "../lib/reservations";
-import { parseApiDate, toApiDate } from "../lib/format";
+import { usePrefetchTimeline, useTimeline } from "../lib/reservations";
+import { formatDateShort, parseApiDate, toApiDate } from "../lib/format";
 import { cn } from "../lib/utils";
 import {
   QuickCreateDialog,
@@ -30,57 +32,110 @@ import type { Room, TimelineStay } from "../types";
 // the card's width: every column shares one `dayW`, which keeps the lanes,
 // the date header and the reservation bars aligned. It only falls back to a
 // minimum (and horizontal scroll) when the range can't fit the screen.
-const LEFT_W = 164; // frozen room column
-const MIN_DAY_W = 52; // below this we scroll instead of shrinking (keeps the date on one line)
-const DEFAULT_DAY_W = 112; // used for the first paint, before the card is measured
-const FIT_SLACK = 0; // px kept free so a fitting range never flashes a phantom scrollbar
-const ROW_H = 52; // one room lane
-const HEADER_H = 62; // date header lane — a touch taller than the room lanes
+const ROW_H = 40; // one room lane
+const GROUP_H = 36; // room-type row with the free counts
+const HEADER_H = 60; // date header
+const DEFAULT_DAY_W = 72; // first paint, before the card is measured
+const NARROW = 640; // card width below which the phone sizes apply
 const DAY_MS = 86_400_000;
 
 const WEEKDAY = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
-
-// Bar colour per stay status, each at least 4.5:1 with the white label.
-// Cancelled / no-show never reach the client —
-// the timeline endpoint filters them out (the room is released).
-const BAR: Record<string, string> = {
-  confirmed: "bg-blue-600 hover:bg-blue-700",
-  checked_in: "bg-teal-700 hover:bg-teal-800",
-  checked_out: "bg-neutral-500 hover:bg-neutral-600",
-};
-
-// Room operational status → the dot next to the room number.
-const ROOM_DOT: Record<string, string> = {
-  available: "bg-emerald-500",
-  maintenance: "bg-amber-500",
-  out_of_order: "bg-red-500",
-};
-
 const WINDOWS = [7, 14, 30];
+const WINDOW_KEY = "alojaneo.calendar.days";
+const COLLAPSED_KEY = "alojaneo.calendar.collapsed";
 
-// Room operational statuses, shown as filter pills in the header.
-const STATUS_FILTERS: { key: string; label: string; dot: string }[] = [
-  { key: "available", label: "Available", dot: "bg-emerald-500" },
-  { key: "maintenance", label: "Maintenance", dot: "bg-amber-500" },
-  { key: "out_of_order", label: "Out of order", dot: "bg-red-500" },
-];
-
-// What the reservation-bar colours mean — shown as a legend in the grid's
-// top-left corner (distinct from the room-status pills above).
-const RES_STATUS_LEGEND: { color: string; label: string }[] = [
-  { color: "bg-blue-600", label: "Confirmed" },
-  { color: "bg-teal-700", label: "Checked in" },
-  { color: "bg-neutral-500", label: "Checked out" },
-];
-
-interface RoomGroup {
-  typeId: string;
-  typeName: string;
-  rooms: Room[];
+function readStored<T>(key: string, parse: (raw: unknown) => T | null): T | null {
+  try {
+    const raw = localStorage.getItem(key);
+    return raw === null ? null : parse(JSON.parse(raw));
+  } catch {
+    return null;
+  }
+}
+function store(key: string, value: unknown) {
+  try {
+    localStorage.setItem(key, JSON.stringify(value));
+  } catch {
+    /* ignore */
+  }
 }
 
 function midnight(d: Date): Date {
   return new Date(d.getFullYear(), d.getMonth(), d.getDate());
+}
+// Calendar arithmetic, not 24-hour steps: when the clocks change, a day is 23
+// or 25 hours long and adding milliseconds repeats or skips a date.
+function addDays(d: Date, n: number): Date {
+  return new Date(d.getFullYear(), d.getMonth(), d.getDate() + n);
+}
+const daysBetween = (a: Date, b: Date) =>
+  Math.round((b.getTime() - a.getTime()) / DAY_MS);
+
+// ── How a stay looks ─────────────────────────────────────────────────
+// Same colours as the dashboard's room map. Cancelled / no-show never reach the
+// client: the timeline endpoint filters them out (the room is released).
+type Look = "booked" | "in" | "out" | "done";
+
+const LOOKS: Record<Look, { label: string; bar: string; swatch: string }> = {
+  booked: {
+    label: "Booked",
+    bar: "bg-blue-100 text-blue-950 ring-blue-300 hover:bg-blue-200",
+    swatch: "bg-blue-100 ring-blue-300",
+  },
+  in: {
+    label: "In-house",
+    bar: "bg-emerald-100 text-emerald-950 ring-emerald-300 hover:bg-emerald-200",
+    swatch: "bg-emerald-100 ring-emerald-300",
+  },
+  out: {
+    label: "Due out",
+    bar: "bg-amber-100 text-amber-950 ring-amber-300 hover:bg-amber-200",
+    swatch: "bg-amber-100 ring-amber-300",
+  },
+  done: {
+    label: "Checked out",
+    bar: "bg-slate-100 text-slate-600 ring-slate-300 hover:bg-slate-200",
+    swatch: "bg-slate-100 ring-slate-300",
+  },
+};
+
+const HATCH =
+  "repeating-linear-gradient(45deg, transparent 0 6px, rgb(100 116 139 / 0.14) 6px 12px)";
+
+function lookOf(s: TimelineStay, todayStr: string): Look {
+  if (s.status === "checked_out") return "done";
+  if (s.status === "checked_in") {
+    return s.check_out.slice(0, 10) <= todayStr ? "out" : "in";
+  }
+  return "booked";
+}
+
+// A stay whose status no longer fits the date, so somebody has to act.
+function problemOf(s: TimelineStay, todayStr: string): string | null {
+  if (s.status === "confirmed" && s.check_in.slice(0, 10) < todayStr)
+    return "Not checked in";
+  if (s.status === "checked_in" && s.check_out.slice(0, 10) < todayStr)
+    return "Overdue check-out";
+  return null;
+}
+
+const guestName = (s: TimelineStay) =>
+  `${s.guest_first_name ?? ""} ${s.guest_last_name ?? ""}`.trim();
+
+const coversNight = (s: TimelineStay, day: string) =>
+  s.check_in.slice(0, 10) <= day && s.check_out.slice(0, 10) > day;
+
+interface RoomGroup {
+  typeId: string;
+  typeName: string;
+  all: Room[]; // every room of the type, for the free counts
+  rooms: Room[]; // the ones matching the search
+}
+
+interface Selection {
+  room: Room;
+  checkIn: string;
+  checkOut: string;
 }
 
 // Cheap vertical day gridlines: one right border per column, drawn as a
@@ -89,6 +144,8 @@ const gridBg = (dayW: number) =>
   `repeating-linear-gradient(to right, transparent 0, transparent ${
     dayW - 1
   }px, hsl(var(--border)) ${dayW - 1}px, hsl(var(--border)) ${dayW}px)`;
+
+const isWeekend = (d: Date) => d.getDay() === 0 || d.getDay() === 6;
 
 // Weekend + today column tints. Only the special columns get a div; plain
 // weekdays render nothing.
@@ -105,14 +162,13 @@ function ColumnTints({
     <>
       {days.map((d, i) => {
         const isToday = d.getTime() === today.getTime();
-        const weekend = d.getDay() === 0 || d.getDay() === 6;
-        if (!weekend && !isToday) return null;
+        if (!isWeekend(d) && !isToday) return null;
         return (
           <div
             key={i}
             className={cn(
               "pointer-events-none absolute inset-y-0",
-              isToday ? "bg-blue-100/40" : "bg-muted/40",
+              isToday ? "bg-blue-100/40" : "bg-muted/50",
             )}
             style={{ left: i * dayW, width: dayW }}
           />
@@ -123,89 +179,81 @@ function ColumnTints({
 }
 
 export function TimelinePage() {
-  const navigate = useNavigate();
+  const auth = useAuth();
+  const canCreate = can(auth, "reservations", "create");
   const today = midnight(new Date());
-  // Open a few days before today so recent check-outs are visible on load,
-  // rather than sitting off the left edge.
-  const LEAD_DAYS = 1;
-  const defaultStart = midnight(new Date(today.getTime() - LEAD_DAYS * DAY_MS));
+  const todayStr = toApiDate(today);
+  // Open a day before today so last night's guests are visible on load.
+  const defaultStart = addDays(today, -1);
 
-  const [windowDays, setWindowDays] = useState(14);
-  const [start, setStart] = useState<Date>(defaultStart);
-
-  // In-place popups: a bar opens its reservation; an empty cell starts one.
-  const [detailId, setDetailId] = useState<string | null>(null);
-  const [createFor, setCreateFor] = useState<{
-    room: Room;
-    checkIn: string;
-    checkOut: string;
-  } | null>(null);
-
-  // Header filters: search by room number/type, and by operational status.
-  const [roomQuery, setRoomQuery] = useState("");
-  const [statuses, setStatuses] = useState<Set<string>>(
-    () => new Set(STATUS_FILTERS.map((f) => f.key)),
+  const [windowDays, setWindowDays] = useState<number>(
+    () =>
+      readStored(WINDOW_KEY, (v) =>
+        typeof v === "number" && WINDOWS.includes(v) ? v : null,
+      ) ?? (window.innerWidth < NARROW ? 7 : 14),
   );
-  const toggleStatus = (key: string) =>
-    setStatuses((prev) => {
-      const next = new Set(prev);
-      if (next.has(key)) next.delete(key);
-      else next.add(key);
-      return next;
-    });
+  const [start, setStart] = useState<Date>(defaultStart);
+  const [query, setQuery] = useState("");
+  const [collapsed, setCollapsed] = useState<Set<string>>(
+    () =>
+      new Set(
+        readStored(COLLAPSED_KEY, (v) => (Array.isArray(v) ? (v as string[]) : null)) ??
+          [],
+      ),
+  );
+
+  // In-place popups: a bar opens its reservation; empty nights start one.
+  const [detailId, setDetailId] = useState<string | null>(null);
+  const [createFor, setCreateFor] = useState<Selection | null>(null);
+
+  function changeWindow(n: number) {
+    setWindowDays(n);
+    store(WINDOW_KEY, n);
+  }
+  function changeCollapsed(next: Set<string>) {
+    setCollapsed(next);
+    store(COLLAPSED_KEY, [...next]);
+  }
 
   // Measure the scroll card so the day columns can stretch to fill its width.
   // A callback ref (re-runs when the card mounts after loading) plus a
   // ResizeObserver keeps `containerW` in sync with layout and scrollbar changes.
   const [containerW, setContainerW] = useState(0);
   const roRef = useRef<ResizeObserver | null>(null);
+  // The grid unmounts while new dates load; come back to the same rooms.
+  const gridRef = useRef<HTMLDivElement | null>(null);
+  const scrollTop = useRef(0);
   const measureRef = useCallback((el: HTMLDivElement | null) => {
     roRef.current?.disconnect();
+    // React clears the ref before removing the element, so it can still be read.
+    if (!el) scrollTop.current = gridRef.current?.scrollTop ?? 0;
+    gridRef.current = el;
     if (!el) return;
     const update = () => setContainerW(el.clientWidth);
     update();
     roRef.current = new ResizeObserver(update);
     roRef.current.observe(el);
+    el.scrollTop = scrollTop.current;
   }, []);
 
+  const startKey = toApiDate(start);
   const days = useMemo(
     () =>
       Array.from({ length: windowDays }, (_, i) =>
-        midnight(new Date(start.getTime() + i * DAY_MS)),
+        addDays(parseApiDate(startKey), i),
       ),
-    [start, windowDays],
+    [startKey, windowDays],
   );
+  const dayKeys = useMemo(() => days.map(toApiDate), [days]);
 
-  const from = toApiDate(start);
-  const to = toApiDate(new Date(start.getTime() + windowDays * DAY_MS));
-
+  const rangeAt = (from: Date) => ({
+    from: toApiDate(from),
+    to: toApiDate(addDays(from, windowDays)),
+  });
+  const { from, to } = rangeAt(start);
   const rooms = useRooms();
   const timeline = useTimeline(from, to);
-
-  // Rooms grouped by type, groups ordered by type name, rooms by number
-  // (the API already returns them number-ordered).
-  const groups = useMemo<RoomGroup[]>(() => {
-    const q = roomQuery.trim().toLowerCase();
-    const matches = (r: Room) =>
-      statuses.has(r.status) &&
-      (q === "" ||
-        r.room_number.toLowerCase().includes(q) ||
-        (r.room_type_name ?? "").toLowerCase().includes(q));
-    const byType = new Map<string, RoomGroup>();
-    for (const r of rooms.data ?? []) {
-      if (!matches(r)) continue;
-      const key = r.room_type_id;
-      let g = byType.get(key);
-      if (!g) {
-        g = { typeId: key, typeName: r.room_type_name ?? "Rooms", rooms: [] };
-        byType.set(key, g);
-      }
-      g.rooms.push(r);
-    }
-    return [...byType.values()].sort((a, b) =>
-      a.typeName.localeCompare(b.typeName),
-    );
-  }, [rooms.data, roomQuery, statuses]);
+  usePrefetchTimeline([rangeAt(addDays(start, 7)), rangeAt(addDays(start, -7))]);
 
   // Stays bucketed by room for O(1) lane lookup.
   const staysByRoom = useMemo(() => {
@@ -218,32 +266,70 @@ export function TimelinePage() {
     return m;
   }, [timeline.data]);
 
-  const rangeEnd = new Date(start.getTime() + windowDays * DAY_MS);
-  const rangeLabel = `${start.toLocaleString("en-US", {
-    month: "short",
-    day: "numeric",
-  })} – ${new Date(rangeEnd.getTime() - DAY_MS).toLocaleString("en-US", {
-    month: "short",
-    day: "numeric",
-    year: "numeric",
-  })}`;
+  const q = query.trim().toLowerCase();
+  const matchesGuest = useCallback(
+    (s: TimelineStay) => q !== "" && guestName(s).toLowerCase().includes(q),
+    [q],
+  );
 
-  // Stretch each day column to fill the card; only fall back to the minimum
-  // (which then scrolls horizontally) when the range can't fit the width.
-  // FIT_SLACK keeps the columns a hair narrower than the container so
-  // sub-pixel rounding of a fractional dayW can't tip the body over the edge
-  // and flash a phantom horizontal scrollbar when everything already fits.
+  // Rooms grouped by type, groups ordered by type name, rooms by number
+  // (the API already returns them number-ordered).
+  const groups = useMemo<RoomGroup[]>(() => {
+    const byType = new Map<string, RoomGroup>();
+    for (const r of rooms.data ?? []) {
+      let g = byType.get(r.room_type_id);
+      if (!g) {
+        g = {
+          typeId: r.room_type_id,
+          typeName: r.room_type_name ?? "Rooms",
+          all: [],
+          rooms: [],
+        };
+        byType.set(r.room_type_id, g);
+      }
+      g.all.push(r);
+      if (
+        q === "" ||
+        r.room_number.toLowerCase().includes(q) ||
+        g.typeName.toLowerCase().includes(q) ||
+        (staysByRoom.get(r.id) ?? []).some(matchesGuest)
+      ) {
+        g.rooms.push(r);
+      }
+    }
+    return [...byType.values()]
+      .filter((g) => g.rooms.length > 0)
+      .sort((a, b) => a.typeName.localeCompare(b.typeName));
+  }, [rooms.data, staysByRoom, q, matchesGuest]);
+
+  // Rooms that can still be sold, per night. Out-of-service rooms never count.
+  const freeCounts = (list: Room[]) =>
+    dayKeys.map(
+      (day) =>
+        list.filter(
+          (r) =>
+            r.status === "available" &&
+            !(staysByRoom.get(r.id) ?? []).some((s) => coversNight(s, day)),
+        ).length,
+    );
+  const totalFree = freeCounts(rooms.data ?? []);
+
+  const narrow = containerW > 0 && containerW < NARROW;
+  const leftW = narrow ? 120 : 200;
+  const minDayW = narrow ? 48 : 34;
   const dayW =
     containerW > 0
-      ? Math.max(MIN_DAY_W, (containerW - LEFT_W - FIT_SLACK) / windowDays)
+      ? Math.max(minDayW, (containerW - leftW) / windowDays)
       : DEFAULT_DAY_W;
-  const bodyWidth = LEFT_W + windowDays * dayW;
+  const laneW = windowDays * dayW;
+  // Without this, the first paint can leave a scrollbar behind when all fits.
+  const fits = containerW > 0 && leftW + windowDays * minDayW <= containerW;
 
-  // Positive = forward, negative = back. Paging uses ±windowDays, the
-  // single-day arrows use ±1.
-  function shift(days: number) {
-    setStart((s) => midnight(new Date(s.getTime() + days * DAY_MS)));
-  }
+  const last = addDays(start, windowDays - 1);
+  const rangeLabel = `${formatDateShort(startKey)} – ${last.toLocaleString(
+    "en-US",
+    { month: "short", day: "numeric", year: "numeric" },
+  )}`;
 
   const loading = rooms.isLoading || timeline.isLoading;
   // Without bookings every lane would look free, so a failed load replaces the
@@ -256,13 +342,27 @@ export function TimelinePage() {
     if (rooms.isError) void rooms.refetch();
     if (timeline.isError) void timeline.refetch();
   }
-  const noRooms = !rooms.isLoading && (rooms.data ?? []).length === 0;
+  const noRooms = !rooms.isLoading && !failed && (rooms.data ?? []).length === 0;
+  const allCollapsed =
+    groups.length > 0 && groups.every((g) => collapsed.has(g.typeId));
 
   return (
     <div className="flex h-full flex-col gap-3">
       <PageHeader
         title="Calendar"
-        description="Rooms down the side, stays across the days"
+        description="Every room and stay, day by day"
+        actions={
+          canCreate && (
+            <Link
+              to="/reservations/new"
+              aria-label="New reservation"
+              className={buttonVariants()}
+            >
+              <Plus className="h-4 w-4" />
+              <span className="hidden sm:inline">New reservation</span>
+            </Link>
+          )
+        }
       />
 
       {stale && (
@@ -273,296 +373,310 @@ export function TimelinePage() {
         />
       )}
 
-      {failed ? (
-        <div className="flex flex-1 items-center justify-center rounded-3xl bg-card shadow-panel">
-          <LoadError
-            title="Couldn't load the calendar"
-            body="Rooms may be booked for these dates. Check your connection and try again before taking a reservation."
-            onRetry={retry}
-            retrying={retrying}
-          />
-        </div>
-      ) : loading ? (
-        <div className="flex flex-1 items-center justify-center rounded-3xl bg-card shadow-panel">
-          <CenteredSpinner label="Loading calendar…" />
-        </div>
-      ) : noRooms ? (
-        <div className="flex flex-1 items-center justify-center rounded-3xl bg-card shadow-panel">
-          <div className="p-8 text-center text-sm text-muted-foreground">
-            No rooms yet. Add rooms on the{" "}
-            <button
-              className="font-medium text-blue-500 hover:underline"
-              onClick={() => navigate("/rooms")}
+      <div className="flex min-h-0 flex-1 flex-col overflow-hidden rounded-3xl bg-card shadow-panel">
+        {/* Controls stay put while a new range loads. */}
+        <div className="flex flex-wrap items-center gap-x-4 gap-y-2 border-b border-border px-3 py-3 sm:px-4">
+          <div className="flex items-center gap-1">
+            <Button
+              variant="outline"
+              className="mr-1"
+              onClick={() => setStart(defaultStart)}
             >
-              Rooms
-            </button>{" "}
-            page to see them here.
+              Today
+            </Button>
+            <Button
+              variant="ghost"
+              size="icon"
+              onClick={() => setStart(addDays(start, -7))}
+              aria-label="Back one week"
+              title="Back one week"
+            >
+              <ChevronLeft className="h-4 w-4" />
+            </Button>
+            <Button
+              variant="ghost"
+              size="icon"
+              onClick={() => setStart(addDays(start, 7))}
+              aria-label="Forward one week"
+              title="Forward one week"
+            >
+              <ChevronRight className="h-4 w-4" />
+            </Button>
+            {/* Click the range to jump to any date (a native picker overlaid
+                on the label, so it works without showPicker). */}
+            <div className="relative flex h-9 cursor-pointer items-center gap-2 whitespace-nowrap rounded-lg px-2 text-sm font-semibold tabular-nums transition-colors focus-within:ring-2 focus-within:ring-ring hover:bg-accent">
+              {rangeLabel}
+              <CalendarDays className="hidden h-4 w-4 shrink-0 text-muted-foreground sm:block" />
+              <input
+                type="date"
+                aria-label="Jump to date"
+                title="Jump to date"
+                value={startKey}
+                onChange={(e) => {
+                  if (e.target.value) setStart(parseApiDate(e.target.value));
+                }}
+                onClick={(e) => {
+                  try {
+                    e.currentTarget.showPicker();
+                  } catch {
+                    /* the browser opens its own picker */
+                  }
+                }}
+                className="absolute inset-0 w-full cursor-pointer opacity-0"
+              />
+            </div>
+          </div>
+
+          <div className="flex w-full items-center gap-2 sm:ml-auto sm:w-auto">
+            <div className="relative min-w-0 flex-1 sm:flex-none">
+              <Search className="pointer-events-none absolute left-2.5 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
+              <Input
+                type="search"
+                value={query}
+                onChange={(e) => setQuery(e.target.value)}
+                placeholder="Room or guest"
+                aria-label="Search rooms, types or guests"
+                className="h-9 w-full pl-8 shadow-none sm:w-52"
+              />
+            </div>
+            <div
+              role="group"
+              aria-label="Days shown"
+              className="flex shrink-0 rounded-lg bg-muted p-0.5 text-sm"
+            >
+              {WINDOWS.map((w) => (
+                <button
+                  key={w}
+                  type="button"
+                  aria-pressed={windowDays === w}
+                  aria-label={`${w} days`}
+                  onClick={() => changeWindow(w)}
+                  className={cn(
+                    "rounded-md px-2.5 py-1.5 leading-5 tabular-nums transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring sm:px-3",
+                    windowDays === w
+                      ? "bg-card font-medium text-foreground shadow-sm"
+                      : "text-muted-foreground hover:text-foreground",
+                  )}
+                >
+                  {w}
+                  <span className="hidden xl:inline"> days</span>
+                </button>
+              ))}
+            </div>
           </div>
         </div>
-      ) : (
-        <>
-          <div className="flex min-h-0 flex-1 flex-col overflow-hidden rounded-3xl bg-card shadow-panel">
-            {/* Controls — the card header under the title */}
-            <div className="flex flex-wrap items-center gap-3 border-b border-border px-4 py-3">
-              {/* Search rooms */}
-              <div className="relative">
-                <Search className="pointer-events-none absolute left-2.5 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
-                <Input
-                  value={roomQuery}
-                  onChange={(e) => setRoomQuery(e.target.value)}
-                  placeholder="Search rooms…"
-                  aria-label="Search rooms"
-                  className="h-9 w-44 pl-8 shadow-none"
-                />
-              </div>
 
-              {/* Room-status filters */}
-              <div className="flex items-center gap-1.5">
-                {STATUS_FILTERS.map((f) => {
-                  const on = statuses.has(f.key);
-                  return (
-                    <button
-                      key={f.key}
-                      type="button"
-                      onClick={() => toggleStatus(f.key)}
-                      aria-pressed={on}
-                      title={on ? `Hide ${f.label}` : `Show ${f.label}`}
-                      className={cn(
-                        "flex items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-medium transition-colors",
-                        on
-                          ? "border-border text-foreground hover:bg-accent"
-                          : "border-transparent text-muted-foreground/50 hover:text-muted-foreground",
-                      )}
-                    >
-                      <span className={cn("h-2 w-2 rounded-full", f.dot)} />
-                      {f.label}
-                    </button>
-                  );
-                })}
-              </div>
-
-              {/* Time picker · date nav · Today */}
-              <div className="ml-auto flex items-center gap-2">
-                <div className="relative">
-                  <Select
-                    value={windowDays}
-                    onChange={(e) => setWindowDays(Number(e.target.value))}
-                    className="w-28 appearance-none pr-8 shadow-none"
-                    aria-label="Days shown"
-                  >
-                    {WINDOWS.map((w) => (
-                      <option key={w} value={w}>
-                        {w} days
-                      </option>
-                    ))}
-                  </Select>
-                  <ChevronDown className="pointer-events-none absolute right-2.5 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
-                </div>
-                <div className="flex items-center gap-1">
-                  <Button
-                    variant="outline"
-                    size="icon"
-                    onClick={() => shift(-windowDays)}
-                    aria-label={`Back ${windowDays} days`}
-                    title={`Back ${windowDays} days`}
-                  >
-                    <ChevronsLeft className="h-4 w-4" />
-                  </Button>
-                  <Button
-                    variant="outline"
-                    size="icon"
-                    onClick={() => shift(-1)}
-                    aria-label="Back one day"
-                    title="Back one day"
-                  >
-                    <ChevronLeft className="h-4 w-4" />
-                  </Button>
-                  {/* Click the range to jump to any date (a native picker
-                      overlaid on the label, so it works without showPicker). */}
-                  <div className="relative flex w-44 cursor-pointer items-center justify-center gap-1.5 rounded-lg py-1 text-sm font-medium transition-colors hover:bg-accent">
-                    <CalendarDays className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
-                    {rangeLabel}
-                    <input
-                      type="date"
-                      aria-label="Jump to date"
-                      value={toApiDate(start)}
-                      onChange={(e) => {
-                        if (!e.target.value) return;
-                        setStart(midnight(parseApiDate(e.target.value)));
-                      }}
-                      className="absolute inset-0 cursor-pointer opacity-0"
-                    />
-                  </div>
-                  <Button
-                    variant="outline"
-                    size="icon"
-                    onClick={() => shift(1)}
-                    aria-label="Forward one day"
-                    title="Forward one day"
-                  >
-                    <ChevronRight className="h-4 w-4" />
-                  </Button>
-                  <Button
-                    variant="outline"
-                    size="icon"
-                    onClick={() => shift(windowDays)}
-                    aria-label={`Forward ${windowDays} days`}
-                    title={`Forward ${windowDays} days`}
-                  >
-                    <ChevronsRight className="h-4 w-4" />
-                  </Button>
-                </div>
-                <Button
-                  variant="default"
-                  size="default"
-                  onClick={() => setStart(defaultStart)}
-                >
-                  Today
-                </Button>
-              </div>
-            </div>
-
-            {/* Calendar */}
-            <div ref={measureRef} className="min-h-0 flex-1 overflow-auto">
-              <div className="flex min-h-full flex-col" style={{ width: bodyWidth }}>
-                {/* Date header */}
+        {failed ? (
+          <div className="flex flex-1 items-center justify-center">
+            <LoadError
+              title="Couldn't load the calendar"
+              body="Rooms may be booked for these dates. Check your connection and try again before taking a reservation."
+              onRetry={retry}
+              retrying={retrying}
+            />
+          </div>
+        ) : loading ? (
+          <div className="flex flex-1 items-center justify-center">
+            <CenteredSpinner label="Loading calendar…" />
+          </div>
+        ) : noRooms ? (
+          <p className="flex flex-1 items-center justify-center p-8 text-center text-sm text-muted-foreground">
+            <span>
+              No rooms yet.{" "}
+              <Link
+                to="/rooms"
+                className="font-medium text-blue-600 hover:underline"
+              >
+                Add your rooms
+              </Link>{" "}
+              to see them here.
+            </span>
+          </p>
+        ) : groups.length === 0 ? (
+          <div className="flex flex-1 flex-col items-center justify-center gap-3 p-8 text-center">
+            <p className="text-sm text-muted-foreground">
+              No room, type or guest matches “{query.trim()}” in these dates.
+            </p>
+            <Button variant="outline" size="sm" onClick={() => setQuery("")}>
+              Clear search
+            </Button>
+          </div>
+        ) : (
+          <div
+            // Keyed so React never reuses the spinner's element, which would
+            // reset the scroll position before it can be saved.
+            key="grid"
+            ref={measureRef}
+            className={cn(
+              "min-h-0 flex-1 overflow-y-auto",
+              fits ? "overflow-x-hidden" : "overflow-x-auto",
+            )}
+          >
+            <div
+              className="flex min-h-full flex-col"
+              style={{ width: leftW + laneW }}
+            >
+              {/* Date header, with how many rooms are left each night */}
+              <div
+                className="sticky top-0 z-30 flex border-b border-border bg-card"
+                style={{ height: HEADER_H }}
+              >
                 <div
-                  className="sticky top-0 z-20 flex border-b border-border bg-card"
-                  style={{ height: HEADER_H }}
+                  className="sticky left-0 z-10 flex shrink-0 items-end border-r border-border bg-card px-2 pb-1.5"
+                  style={{ width: leftW }}
                 >
-                  <div
-                    className="sticky left-0 z-30 flex shrink-0 flex-col justify-center gap-1 border-r border-border bg-card px-3"
-                    style={{ width: LEFT_W }}
+                  <button
+                    type="button"
+                    onClick={() =>
+                      changeCollapsed(
+                        allCollapsed
+                          ? new Set()
+                          : new Set(groups.map((g) => g.typeId)),
+                      )
+                    }
+                    disabled={q !== ""}
+                    className="flex items-center gap-1 whitespace-nowrap rounded-md px-1 py-1 text-xs font-medium text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:invisible"
                   >
-                    {RES_STATUS_LEGEND.map((x) => (
-                      <span
-                        key={x.label}
-                        className="flex items-center gap-1.5 text-[10px] leading-none text-muted-foreground"
-                      >
-                        <span className={cn("h-2 w-3 rounded-[3px]", x.color)} />
-                        {x.label}
-                      </span>
-                    ))}
-                  </div>
-                  {days.map((d) => {
-                    const isToday = d.getTime() === today.getTime();
-                    const weekend = d.getDay() === 0 || d.getDay() === 6;
-                    return (
-                      <div
-                        key={d.toISOString()}
-                        className={cn(
-                          "flex shrink-0 flex-col justify-center whitespace-nowrap border-r border-border px-2 text-left text-xs leading-tight",
-                          weekend && "bg-muted/40",
-                          isToday && "bg-blue-100/40",
-                        )}
-                        style={{ width: dayW }}
-                      >
-                        <div
-                          className={cn(
-                            isToday
-                              ? "text-blue-700"
-                              : "text-muted-foreground",
-                          )}
-                        >
-                          {WEEKDAY[d.getDay()]}
-                        </div>
-                        <div className="flex items-center gap-2">
-                          <div
-                            className={cn(
-                              "font-semibold",
-                              isToday && "font-bold text-blue-700",
-                            )}
-                          >
-                            {d.toLocaleString("en-US", {
-                              month: "short",
-                              day: "numeric",
-                            })}
-                          </div>
-                          {isToday && <div className="w-1.5 h-1.5 rounded-full bg-blue-500"></div>}
-                        </div>
-                      </div>
-                    );
-                  })}
+                    <ChevronDown
+                      className={cn(
+                        "h-3.5 w-3.5 transition-transform",
+                        allCollapsed && "-rotate-90",
+                      )}
+                    />
+                    {allCollapsed ? "Show rooms" : "Hide rooms"}
+                  </button>
                 </div>
+                {days.map((d, i) => (
+                  <DayHeading
+                    key={dayKeys[i]}
+                    day={d}
+                    first={i === 0}
+                    isToday={dayKeys[i] === todayStr}
+                    past={dayKeys[i] < todayStr}
+                    free={totalFree[i]}
+                    dayW={dayW}
+                  />
+                ))}
+              </div>
 
-                {/* Groups + lanes */}
-                {groups.map((group) => (
-                  <div key={group.typeId}>
-                    {/* Group header */}
-                    <div className="flex border-b border-border">
-                      <div
-                        className="sticky left-0 z-10 shrink-0 border-r border-border bg-muted/60 px-3 py-1.5 text-xs font-semibold text-muted-foreground"
-                        style={{ width: LEFT_W }}
+              {groups.map((group) => {
+                const open = q !== "" || !collapsed.has(group.typeId);
+                const free = freeCounts(group.all);
+                return (
+                  <section key={group.typeId} aria-label={group.typeName}>
+                    {/* Room type, with free rooms per night. Sticks under the
+                        dates so it's always clear which type you're in. */}
+                    <div
+                      className="sticky z-20 flex border-b border-border bg-[#f8f9fb]"
+                      style={{ top: HEADER_H, height: GROUP_H }}
+                    >
+                      <button
+                        type="button"
+                        aria-expanded={open}
+                        disabled={q !== ""}
+                        title={group.typeName}
+                        onClick={() => {
+                          const next = new Set(collapsed);
+                          if (next.has(group.typeId)) next.delete(group.typeId);
+                          else next.add(group.typeId);
+                          changeCollapsed(next);
+                        }}
+                        className="sticky left-0 z-10 flex shrink-0 items-center gap-1 border-r border-border bg-[#f8f9fb] px-2 text-left text-xs font-semibold transition-colors enabled:hover:bg-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+                        style={{ width: leftW }}
                       >
-                        {group.typeName}
-                      </div>
-                      <div
-                        className="bg-muted/25"
-                        style={{ width: windowDays * dayW }}
-                      />
+                        <ChevronDown
+                          className={cn(
+                            "h-3.5 w-3.5 shrink-0 text-muted-foreground transition-transform",
+                            !open && "-rotate-90",
+                          )}
+                        />
+                        <span className="truncate">{group.typeName}</span>
+                      </button>
+                      {free.map((n, i) => (
+                        <FreeCell
+                          key={dayKeys[i]}
+                          free={n}
+                          past={dayKeys[i] < todayStr}
+                          dayW={dayW}
+                        />
+                      ))}
                     </div>
 
-                    {group.rooms.map((room) => (
-                      <div
-                        key={room.id}
-                        className="flex border-b border-border last:border-b-0"
-                        style={{ height: ROW_H }}
-                      >
-                        {/* Frozen room cell */}
+                    {open &&
+                      group.rooms.map((room) => (
                         <div
-                          className="sticky left-0 z-10 flex shrink-0 items-center gap-2 border-r border-border bg-card px-3"
-                          style={{ width: LEFT_W }}
+                          key={room.id}
+                          className="flex border-b border-border"
+                          style={{ height: ROW_H }}
                         >
-                          <span
-                            className={cn(
-                              "h-2 w-2 shrink-0 rounded-full",
-                              ROOM_DOT[room.status] ?? "bg-slate-400",
-                            )}
-                            title={room.status.replace("_", " ")}
+                          <RoomCell room={room} width={leftW} />
+                          <Lane
+                            room={room}
+                            stays={staysByRoom.get(room.id) ?? []}
+                            days={days}
+                            dayKeys={dayKeys}
+                            start={start}
+                            today={today}
+                            todayStr={todayStr}
+                            dayW={dayW}
+                            leftW={leftW}
+                            canCreate={canCreate}
+                            isFaded={(s) =>
+                              q !== "" &&
+                              !matchesGuest(s) &&
+                              (staysByRoom.get(room.id) ?? []).some(matchesGuest)
+                            }
+                            onOpen={setDetailId}
+                            onCreate={setCreateFor}
                           />
-                          <span className="text-sm font-bold">
-                            {room.room_number}
-                          </span>
                         </div>
+                      ))}
+                  </section>
+                );
+              })}
 
-                        {/* Lane */}
-                        <Lane
-                          room={room}
-                          stays={staysByRoom.get(room.id) ?? []}
-                          days={days}
-                          start={start}
-                          today={today}
-                          dayW={dayW}
-                          onOpen={setDetailId}
-                          onCreate={(clickedRoom, checkIn, checkOut) =>
-                            setCreateFor({ room: clickedRoom, checkIn, checkOut })
-                          }
-                        />
-                      </div>
-                    ))}
-                  </div>
-                ))}
-
-                {/* Filler: keeps the column grid running to the bottom of the
-                    card when the rooms don't fill the available height. It
-                    collapses to nothing once the lanes overflow and scroll. */}
-                <div className="flex flex-1">
-                  <div
-                    className="sticky left-0 z-10 shrink-0 border-r border-border bg-card"
-                    style={{ width: LEFT_W }}
-                  />
-                  <div
-                    className="relative flex-1"
-                    style={{ backgroundImage: gridBg(dayW) }}
-                  >
-                    <ColumnTints days={days} today={today} dayW={dayW} />
-                  </div>
+              {/* Filler: keeps the column grid running to the bottom of the
+                  card when the rooms don't fill the available height. */}
+              <div className="flex flex-1">
+                <div
+                  className="sticky left-0 z-10 shrink-0 border-r border-border bg-card"
+                  style={{ width: leftW }}
+                />
+                <div
+                  className="relative flex-1"
+                  style={{ backgroundImage: gridBg(dayW) }}
+                >
+                  <ColumnTints days={days} today={today} dayW={dayW} />
                 </div>
               </div>
             </div>
           </div>
-        </>
-      )}
+        )}
+
+        {/* Colour key */}
+        <div className="flex flex-wrap items-center gap-x-4 gap-y-1 border-t border-border px-4 py-2 text-xs text-muted-foreground">
+          {Object.values(LOOKS).map((l) => (
+            <span key={l.label} className="inline-flex items-center gap-1.5">
+              <span
+                className={cn("h-3 w-4 rounded ring-1 ring-inset", l.swatch)}
+              />
+              {l.label}
+            </span>
+          ))}
+          <span className="inline-flex items-center gap-1.5">
+            <span
+              className="h-3 w-4 rounded ring-1 ring-inset ring-border"
+              style={{ backgroundImage: HATCH }}
+            />
+            Out of service
+          </span>
+          {canCreate && (
+            <span className="ml-auto hidden lg:inline">
+              Drag across free nights to book them
+            </span>
+          )}
+        </div>
+      </div>
 
       {detailId && (
         <ReservationDetailDialog
@@ -582,42 +696,160 @@ export function TimelinePage() {
   );
 }
 
+function DayHeading({
+  day,
+  first,
+  isToday,
+  past,
+  free,
+  dayW,
+}: {
+  day: Date;
+  first: boolean;
+  isToday: boolean;
+  past: boolean;
+  free: number;
+  dayW: number;
+}) {
+  const tight = dayW < 58;
+  const showMonth = first || day.getDate() === 1;
+  return (
+    <div
+      aria-current={isToday ? "date" : undefined}
+      className={cn(
+        "flex shrink-0 flex-col items-center justify-center overflow-hidden whitespace-nowrap border-r border-border text-xs leading-tight",
+        isWeekend(day) && "bg-muted/50",
+        isToday && "bg-blue-100/40",
+      )}
+      style={{ width: dayW }}
+    >
+      <span className={isToday ? "font-medium text-blue-700" : "text-muted-foreground"}>
+        {showMonth && (tight || !isToday)
+          ? day.toLocaleString("en-US", { month: "short" })
+          : tight
+            ? WEEKDAY[day.getDay()].slice(0, 2)
+            : WEEKDAY[day.getDay()]}
+      </span>
+      <span
+        className={cn(
+          "my-px flex h-5 min-w-5 items-center justify-center rounded-full px-1 text-sm font-semibold tabular-nums",
+          isToday && "bg-blue-600 text-white",
+        )}
+      >
+        {day.getDate()}
+      </span>
+      <span
+        className={cn(
+          "text-[11px] tabular-nums",
+          free === 0 ? "font-medium text-red-700" : "text-muted-foreground",
+          past && "invisible",
+        )}
+      >
+        {free === 0 ? "Full" : tight ? free : `${free} free`}
+        {tight && free > 0 && <span className="sr-only"> free</span>}
+      </span>
+    </div>
+  );
+}
+
+function FreeCell({
+  free,
+  past,
+  dayW,
+}: {
+  free: number;
+  past: boolean;
+  dayW: number;
+}) {
+  return (
+    <div
+      className="flex shrink-0 items-center justify-center text-xs tabular-nums"
+      style={{ width: dayW }}
+    >
+      {!past &&
+        (free === 0 ? (
+          <span className="font-medium text-red-700">Full</span>
+        ) : (
+          <span className="text-muted-foreground">
+            <span className="font-semibold text-foreground">{free}</span>
+            <span className={dayW < 58 ? "sr-only" : undefined}> free</span>
+          </span>
+        ))}
+    </div>
+  );
+}
+
+function RoomCell({ room, width }: { room: Room; width: number }) {
+  const cleaning =
+    room.housekeeping_status === "dirty"
+      ? "Needs cleaning"
+      : room.housekeeping_status === "in_progress"
+        ? "Being cleaned"
+        : null;
+  return (
+    <div
+      className="sticky left-0 z-10 flex shrink-0 items-center gap-2 border-r border-border bg-card pl-[1.625rem] pr-3"
+      style={{ width }}
+    >
+      <span className="truncate text-sm font-semibold tabular-nums">
+        {room.room_number}
+      </span>
+      {cleaning && (
+        <span title={cleaning} className="ml-auto shrink-0">
+          <Sparkles className="h-3.5 w-3.5 text-orange-600" aria-hidden />
+          <span className="sr-only">{cleaning}</span>
+        </span>
+      )}
+    </div>
+  );
+}
+
 // ── One room lane ────────────────────────────────────────────────────
 function Lane({
   room,
   stays,
   days,
+  dayKeys,
   start,
   today,
+  todayStr,
   dayW,
+  leftW,
+  canCreate,
+  isFaded,
   onOpen,
   onCreate,
 }: {
   room: Room;
   stays: TimelineStay[];
   days: Date[];
+  dayKeys: string[];
   start: Date;
   today: Date;
+  todayStr: string;
   dayW: number;
+  leftW: number;
+  canCreate: boolean;
+  isFaded: (s: TimelineStay) => boolean;
   onOpen: (reservationId: string) => void;
-  onCreate: (room: Room, checkIn: string, checkOut: string) => void;
+  onCreate: (selection: Selection) => void;
 }) {
   const windowDays = days.length;
-  const offset = (d: Date) => Math.round((d.getTime() - start.getTime()) / DAY_MS);
   const outOfService = room.status !== "available";
+  const bookable = canCreate && !outOfService;
   const laneRef = useRef<HTMLDivElement>(null);
   const [hoverIdx, setHoverIdx] = useState<number | null>(null);
+  // First and last night while dragging; `from` is where the drag began.
+  const [drag, setDrag] = useState<{ from: number; to: number } | null>(null);
+  const pointerType = useRef("mouse");
 
-  // Keyboard path to the same "+" cell: one button per lane that the left and
+  const freeIdx = dayKeys.flatMap((day, i) =>
+    stays.some((s) => coversNight(s, day)) ? [] : [i],
+  );
+
+  // Keyboard path to the same thing: one button per lane that the left and
   // right arrows move between free nights.
-  const freeIdx = days.flatMap((d, i) => {
-    const day = toApiDate(d);
-    const taken = stays.some(
-      (s) => s.check_in.slice(0, 10) <= day && s.check_out.slice(0, 10) > day,
-    );
-    return taken ? [] : [i];
-  });
-  const todayIdx = Math.max(0, offset(today));
+  const todayIdx = Math.max(0, daysBetween(start, today));
   const [keyIdx, setKeyIdx] = useState<number | null>(null);
   const focusIdx =
     keyIdx !== null && freeIdx.includes(keyIdx)
@@ -637,34 +869,63 @@ function Lane({
     );
   };
 
-  // Which day column the pointer is over, or null when it's over a bar / off-lane.
-  const cellAt = (clientX: number): number | null => {
-    const el = laneRef.current;
-    if (!el) return null;
-    const idx = Math.floor((clientX - el.getBoundingClientRect().left) / dayW);
-    return idx >= 0 && idx < windowDays ? idx : null;
+  const cellAt = (clientX: number): number => {
+    const left = laneRef.current?.getBoundingClientRect().left ?? 0;
+    const idx = Math.floor((clientX - left) / dayW);
+    return Math.min(windowDays - 1, Math.max(0, idx));
   };
 
-  const onMove = (e: React.MouseEvent) => {
-    if (outOfService) return;
-    // Over a reservation bar → that cell is taken, no create affordance.
-    if ((e.target as HTMLElement).closest("button")) {
-      setHoverIdx(null);
+  // Extend from the first night towards the pointer, stopping at a booking.
+  const reach = (from: number, target: number): number => {
+    const step = target >= from ? 1 : -1;
+    let to = from;
+    while (to !== target && freeIdx.includes(to + step)) to += step;
+    return to;
+  };
+
+  const create = (a: number, b: number) =>
+    onCreate({
+      room,
+      checkIn: dayKeys[Math.min(a, b)],
+      checkOut: toApiDate(addDays(days[Math.max(a, b)], 1)),
+    });
+
+  const onBar = (e: React.SyntheticEvent) =>
+    !!(e.target as HTMLElement).closest("button");
+
+  const onPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
+    pointerType.current = e.pointerType;
+    // Touch keeps its native scrolling; a tap books one night (see onClick).
+    if (!bookable || e.pointerType !== "mouse" || e.button !== 0 || onBar(e))
+      return;
+    const idx = cellAt(e.clientX);
+    if (!freeIdx.includes(idx)) return;
+    e.currentTarget.setPointerCapture(e.pointerId);
+    setHoverIdx(null);
+    setDrag({ from: idx, to: idx });
+  };
+
+  const onPointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (!bookable || e.pointerType !== "mouse") return;
+    const idx = cellAt(e.clientX);
+    if (drag) {
+      const to = reach(drag.from, idx);
+      if (to !== drag.to) setDrag({ from: drag.from, to });
       return;
     }
-    setHoverIdx(cellAt(e.clientX));
+    setHoverIdx(!onBar(e) && freeIdx.includes(idx) ? idx : null);
   };
 
-  const createAt = (idx: number) => {
-    const ci = days[idx];
-    const co = new Date(ci.getTime() + DAY_MS);
-    onCreate(room, toApiDate(ci), toApiDate(co));
+  const onPointerUp = () => {
+    if (!drag) return;
+    setDrag(null);
+    create(drag.from, drag.to);
   };
 
-  const onLaneClick = (e: React.MouseEvent) => {
-    if (outOfService) return;
+  const onClick = (e: React.MouseEvent) => {
+    if (!bookable || pointerType.current === "mouse" || onBar(e)) return;
     const idx = cellAt(e.clientX);
-    if (idx !== null) createAt(idx);
+    if (freeIdx.includes(idx)) create(idx, idx);
   };
 
   const cellLabel = (idx: number) =>
@@ -673,28 +934,46 @@ function Lane({
       { weekday: "long", month: "long", day: "numeric" },
     )}`;
 
+  const ghost = drag
+    ? { a: Math.min(drag.from, drag.to), b: Math.max(drag.from, drag.to) }
+    : hoverIdx !== null
+      ? { a: hoverIdx, b: hoverIdx }
+      : null;
+  const ghostNights = ghost ? ghost.b - ghost.a + 1 : 0;
+
   return (
     <div
       ref={laneRef}
-      onMouseMove={onMove}
-      onMouseLeave={() => setHoverIdx(null)}
-      onClick={onLaneClick}
-      className={cn("relative", !outOfService && "cursor-pointer")}
+      onPointerDown={onPointerDown}
+      onPointerMove={onPointerMove}
+      onPointerUp={onPointerUp}
+      onPointerCancel={() => setDrag(null)}
+      onPointerLeave={() => setHoverIdx(null)}
+      onClick={onClick}
+      className={cn(
+        "relative select-none",
+        (hoverIdx !== null || drag) && "cursor-pointer",
+      )}
       style={{ width: windowDays * dayW, backgroundImage: gridBg(dayW) }}
     >
       <ColumnTints days={days} today={today} dayW={dayW} />
 
-      {/* Hover affordance: a "+" cell inviting a new reservation on empty space */}
-      {hoverIdx !== null && (
+      {ghost && (
         <div
-          className="pointer-events-none absolute inset-y-1.5 flex items-center justify-center rounded-md border border-dashed border-primary/50 bg-primary/5 text-primary/70"
-          style={{ left: hoverIdx * dayW + 2, width: dayW - 4 }}
+          className="pointer-events-none absolute inset-y-1 z-[4] flex items-center justify-center gap-1 overflow-hidden whitespace-nowrap rounded-lg border border-dashed border-primary/60 bg-card text-xs font-medium text-primary"
+          style={{ left: ghost.a * dayW + 2, width: ghostNights * dayW - 5 }}
         >
-          <Plus className="h-3.5 w-3.5" />
+          {drag && ghostNights * dayW >= 64 ? (
+            `${ghostNights} ${ghostNights === 1 ? "night" : "nights"}`
+          ) : drag ? (
+            ghostNights
+          ) : (
+            <Plus className="h-3.5 w-3.5" />
+          )}
         </div>
       )}
 
-      {!outOfService && focusIdx !== undefined && (
+      {bookable && focusIdx !== undefined && (
         <>
           <button
             type="button"
@@ -703,13 +982,14 @@ function Lane({
             onKeyDown={onCellKey}
             onClick={(e) => {
               e.stopPropagation();
-              createAt(focusIdx);
+              create(focusIdx, focusIdx);
             }}
-            className="pointer-events-none absolute inset-y-1.5 z-[5] flex items-center justify-center rounded-md border border-primary bg-card text-primary opacity-0 focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            className="pointer-events-none absolute inset-y-1 z-[5] flex items-center justify-center rounded-lg border border-primary bg-card text-primary opacity-0 focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
             style={{
               left: focusIdx * dayW + 2,
-              width: dayW - 4,
-              scrollMarginLeft: LEFT_W,
+              width: dayW - 5,
+              scrollMarginLeft: leftW,
+              scrollMarginTop: HEADER_H + GROUP_H,
             }}
           >
             <Plus className="h-3.5 w-3.5" />
@@ -721,89 +1001,121 @@ function Lane({
         </>
       )}
 
-      {/* Out-of-order / maintenance band across the whole window */}
+      {/* Out of service: hatched, with any bookings still visible on top. A
+          guest due in a room that's being repaired needs to be noticed. */}
       {outOfService && (
         <div
-          className="absolute inset-y-1.5 left-1 flex items-center rounded-md border border-dashed border-border px-2 text-xs text-muted-foreground"
-          style={{
-            width: windowDays * dayW - 8,
-            backgroundImage:
-              "repeating-linear-gradient(45deg, transparent, transparent 6px, rgba(100,116,139,0.12) 6px, rgba(100,116,139,0.12) 12px)",
-          }}
+          className="absolute inset-0 flex items-center px-3 text-xs text-slate-600"
+          style={{ backgroundImage: HATCH }}
         >
-          {room.status === "out_of_order" ? "Out of order" : "Maintenance"}
+          <span className="rounded bg-card px-1.5 py-0.5">
+            {room.status === "out_of_order" ? "Out of order" : "Maintenance"}
+          </span>
         </div>
       )}
 
-      {/* Reservation bars */}
-      {!outOfService &&
-        stays.map((s) => {
-          const ci = parseApiDate(s.check_in);
-          const co = parseApiDate(s.check_out);
-          const winPx = windowDays * dayW;
-          // Half-day convention: a stay starts at the middle of its check-in
-          // day and ends at the middle of its check-out day. This leaves the
-          // morning of the arrival day and the afternoon of the departure day
-          // free, so the same room can be checked out and checked back in on
-          // the same day and the two bars sit side by side, meeting mid-cell.
-          const rawLeft = (offset(ci) + 0.5) * dayW;
-          const rawRight = (offset(co) + 0.5) * dayW;
-          const left = Math.max(0, rawLeft);
-          const right = Math.min(winPx, rawRight);
-          if (right <= left) return null; // outside this window
-
-          const clippedL = rawLeft < 0;
-          const clippedR = rawRight > winPx;
-          const GAP = 2; // keeps neighbouring bars visually distinct
-          const barW =
-            right - left - (clippedL ? 0 : GAP) - (clippedR ? 0 : GAP);
-
-          // Richer label as the bar widens: the full name once it fits, and
-          // the night count when there's plenty of room. Narrow bars keep the
-          // compact "Last, F." form (and everything truncates as a backstop).
-          const stayN = Math.max(
-            1,
-            Math.round((co.getTime() - ci.getTime()) / DAY_MS),
-          );
-          const name =
-            barW >= 110
-              ? `${s.guest_first_name} ${s.guest_last_name}`.trim()
-              : `${s.guest_last_name}${
-                  s.guest_first_name ? `, ${s.guest_first_name[0]}.` : ""
-                }`;
-
-          return (
-            <button
-              key={s.id}
-              onClick={(e) => {
-                e.stopPropagation();
-                onOpen(s.reservation_id);
-              }}
-              title={`${s.guest_first_name} ${s.guest_last_name} · Room ${s.room_number} · ${s.check_in.slice(
-                0,
-                10,
-              )} → ${s.check_out.slice(0, 10)}`}
-              className={cn(
-                "absolute inset-y-1.5 flex items-center overflow-hidden px-2 text-left text-xs text-white shadow-md font-medium transition-colors",
-                BAR[s.status] ??
-                  "bg-slate-100 text-slate-600 ring-slate-200 hover:bg-slate-200",
-                clippedL ? "rounded-l-none" : "rounded-l-xl",
-                clippedR ? "rounded-r-none" : "rounded-r-xl",
-              )}
-              style={{
-                left: left + (clippedL ? 0 : GAP),
-                width: barW,
-              }}
-            >
-              <span className="truncate">{name}</span>
-              {barW >= 150 && (
-                <span className="ml-auto shrink-0 pl-2 text-[10px] font-normal text-white">
-                  {stayN} {stayN === 1 ? "night" : "nights"}
-                </span>
-              )}
-            </button>
-          );
-        })}
+      {stays.map((s) => (
+        <StayBar
+          key={s.id}
+          stay={s}
+          start={start}
+          todayStr={todayStr}
+          windowDays={windowDays}
+          dayW={dayW}
+          leftW={leftW}
+          faded={isFaded(s)}
+          onOpen={() => onOpen(s.reservation_id)}
+        />
+      ))}
     </div>
+  );
+}
+
+function StayBar({
+  stay: s,
+  start,
+  todayStr,
+  windowDays,
+  dayW,
+  leftW,
+  faded,
+  onOpen,
+}: {
+  stay: TimelineStay;
+  start: Date;
+  todayStr: string;
+  windowDays: number;
+  dayW: number;
+  leftW: number;
+  faded: boolean;
+  onOpen: () => void;
+}) {
+  const ci = parseApiDate(s.check_in);
+  const co = parseApiDate(s.check_out);
+  const winPx = windowDays * dayW;
+  // Half-day convention: a stay starts at the middle of its check-in day and
+  // ends at the middle of its check-out day, so a room can be checked out and
+  // back in on the same day and the two bars meet mid-cell.
+  const rawLeft = (daysBetween(start, ci) + 0.5) * dayW;
+  const rawRight = (daysBetween(start, co) + 0.5) * dayW;
+  const left = Math.max(0, rawLeft);
+  const right = Math.min(winPx, rawRight);
+  if (right <= left) return null; // outside this window
+
+  const clippedL = rawLeft < 0;
+  const clippedR = rawRight > winPx;
+  const GAP = 1.5; // keeps neighbouring bars visually distinct
+  const barW = right - left - (clippedL ? 0 : GAP) - (clippedR ? 0 : GAP);
+
+  const nights = Math.max(1, daysBetween(ci, co));
+  const nightsLabel = `${nights} ${nights === 1 ? "night" : "nights"}`;
+  const look = LOOKS[lookOf(s, todayStr)];
+  const problem = problemOf(s, todayStr);
+  // The full name once it fits; narrow bars keep the surname.
+  const name = barW >= 110 ? guestName(s) : s.guest_last_name || guestName(s);
+  const summary = [
+    guestName(s),
+    `Room ${s.room_number}`,
+    `${formatDateShort(s.check_in)} to ${formatDateShort(s.check_out)}`,
+    nightsLabel,
+    look.label,
+    problem,
+  ]
+    .filter(Boolean)
+    .join(", ");
+
+  return (
+    <button
+      type="button"
+      onClick={(e) => {
+        e.stopPropagation();
+        onOpen();
+      }}
+      title={summary}
+      aria-label={summary}
+      className={cn(
+        "absolute inset-y-1 flex items-center gap-1 overflow-hidden px-2 text-left text-xs font-medium ring-1 ring-inset transition-[background-color,opacity] focus-visible:z-[6] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+        look.bar,
+        clippedL ? "rounded-l-none" : "rounded-l-lg",
+        clippedR ? "rounded-r-none" : "rounded-r-lg",
+        faded && "opacity-30",
+      )}
+      style={{
+        left: left + (clippedL ? 0 : GAP),
+        width: barW,
+        scrollMarginLeft: leftW,
+        scrollMarginTop: HEADER_H + GROUP_H,
+      }}
+    >
+      {problem && (
+        <AlertCircle className="h-3.5 w-3.5 shrink-0 text-red-700" aria-hidden />
+      )}
+      <span className="truncate">{name}</span>
+      {barW >= 170 && (
+        <span className="ml-auto shrink-0 pl-2 text-[11px] font-normal opacity-80">
+          {nightsLabel}
+        </span>
+      )}
+    </button>
   );
 }

@@ -1,3 +1,4 @@
+import { useEffect } from "react";
 import {
   useMutation,
   useQuery,
@@ -49,6 +50,25 @@ export function useTimeline(from: string, to: string) {
       ),
     enabled: !!from && !!to,
   });
+}
+
+// Fetch ranges the user is likely to page to next, so paging feels instant.
+export function usePrefetchTimeline(ranges: { from: string; to: string }[]) {
+  const qc = useQueryClient();
+  const key = ranges.map((r) => `${r.from}:${r.to}`).join("|");
+  useEffect(() => {
+    for (const { from, to } of ranges) {
+      void qc.prefetchQuery({
+        queryKey: ["timeline", from, to],
+        queryFn: () =>
+          api.get<TimelineStay[]>(
+            `/reservations/timeline?from=${from}&to=${to}`,
+          ),
+      });
+    }
+    // `key` stands in for `ranges`, which is a new array on every render.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [qc, key]);
 }
 
 export interface CreateReservationRoom {
