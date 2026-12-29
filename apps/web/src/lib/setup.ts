@@ -23,11 +23,15 @@ import type {
 function useInvalidatingMutation<TArgs, TResult>(
   fn: (args: TArgs) => Promise<TResult>,
   keys: QueryKey[],
+  // For endpoints that return what their GET does: show the saved values at
+  // once instead of the old ones until the refetch lands.
+  resultKey?: QueryKey,
 ) {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: fn,
-    onSuccess: () => {
+    onSuccess: (result) => {
+      if (resultKey) qc.setQueryData(resultKey, result);
       for (const key of keys) qc.invalidateQueries({ queryKey: key });
     },
   });
@@ -55,6 +59,7 @@ export function useUpdateHotelProfile() {
     (input: HotelProfileInput) =>
       api.patch<HotelProfile>("/hotel/profile", input),
     [["hotel-profile"]],
+    ["hotel-profile"],
   );
 }
 
@@ -115,6 +120,7 @@ export function useUpdateHotelSettings() {
     (input: HotelSettingsInput) =>
       api.patch<HotelSettings>("/hotel/settings", input),
     [["hotel-settings"]],
+    ["hotel-settings"],
   );
 }
 
@@ -148,6 +154,7 @@ export function useUpdateHotelPaymentSettings() {
     (input: HotelPaymentSettingsInput) =>
       api.put<HotelPaymentSettings>("/hotel/payment-settings", input),
     [["hotel-payment-settings"]],
+    ["hotel-payment-settings"],
   );
 }
 
@@ -259,7 +266,7 @@ export function useRooms() {
 export interface RoomInput {
   roomTypeId: string;
   roomNumber: string;
-  floor?: number;
+  floor?: number | null; // null clears it (updates only)
   status?: string;
 }
 

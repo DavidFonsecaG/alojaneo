@@ -68,7 +68,7 @@ export function GettingStarted() {
       title: "Create your room types",
       description: "The kinds of rooms you offer (e.g. Standard, Suite).",
       done: hasRoomTypes,
-      to: "/rooms",
+      to: "/settings#rooms",
       cta: "Add room types",
     },
     {
@@ -76,7 +76,7 @@ export function GettingStarted() {
       title: "Add your rooms",
       description: "The individual rooms guests can book.",
       done: hasRooms,
-      to: "/rooms",
+      to: "/settings#rooms",
       cta: "Add rooms",
     },
     {

@@ -132,6 +132,43 @@ describe("entity CRUD", () => {
       expect(body.status).toBe("maintenance");
     });
 
+    it("clears a room's floor", async () => {
+      const res = await app.inject({
+        method: "PATCH",
+        url: `/rooms/${roomId}`,
+        headers: authHeaders(),
+        payload: { floor: null },
+      });
+      expect(res.statusCode).toBe(200);
+      expect(JSON.parse(res.body).floor).toBeNull();
+      expect(JSON.parse(res.body).room_number).toBe("101");
+    });
+
+    it("refuses a room number that is already taken", async () => {
+      const created = await app.inject({
+        method: "POST",
+        url: "/rooms",
+        headers: authHeaders(),
+        payload: { roomTypeId, roomNumber: "101" },
+      });
+      expect(created.statusCode).toBe(409);
+      expect(JSON.parse(created.body).error).toBe("Room 101 already exists.");
+
+      const other = await app.inject({
+        method: "POST",
+        url: "/rooms",
+        headers: authHeaders(),
+        payload: { roomTypeId, roomNumber: "102" },
+      });
+      const renamed = await app.inject({
+        method: "PATCH",
+        url: `/rooms/${JSON.parse(other.body).id}`,
+        headers: authHeaders(),
+        payload: { roomNumber: "101" },
+      });
+      expect(renamed.statusCode).toBe(409);
+    });
+
     it("deletes a room", async () => {
       const res = await app.inject({
         method: "DELETE",

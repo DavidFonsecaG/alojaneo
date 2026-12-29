@@ -111,7 +111,18 @@ export async function ratePlanRoutes(app: FastifyInstance) {
 
     const result = await withTenant(req.hotelId, (tx) =>
       tx`delete from rate_plans where id = ${id}`,
-    );
+    ).catch((err: unknown) => {
+      // Foreign key: bookings made with this rate still point at it.
+      if ((err as { code?: string }).code === "23503") return null;
+      throw err;
+    });
+
+    if (result === null) {
+      return reply.code(409).send({
+        error:
+          "Bookings use this rate, so it can't be deleted. Turn off online booking to stop selling it.",
+      });
+    }
 
     if (result.count === 0) {
       return reply.code(404).send({ error: "Rate plan not found" });

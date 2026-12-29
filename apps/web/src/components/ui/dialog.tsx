@@ -201,6 +201,8 @@ interface ConfirmDialogProps {
   description?: string;
   confirmLabel?: string;
   loading?: boolean;
+  /** Why the last attempt failed; keeps the dialog open to read it. */
+  error?: string;
 }
 
 export function ConfirmDialog({
@@ -211,6 +213,7 @@ export function ConfirmDialog({
   description,
   confirmLabel = "Delete",
   loading,
+  error,
 }: ConfirmDialogProps) {
   return (
     <Dialog
@@ -230,6 +233,11 @@ export function ConfirmDialog({
     >
       {description && (
         <p className="text-sm text-muted-foreground">{description}</p>
+      )}
+      {error && (
+        <p role="alert" className="mt-3 text-sm text-destructive">
+          {error}
+        </p>
       )}
     </Dialog>
   );
