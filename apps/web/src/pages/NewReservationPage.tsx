@@ -43,7 +43,8 @@ export function NewReservationPage() {
   const createReservation = useCreateReservation();
 
   const [guestMode, setGuestMode] = useState<"existing" | "new">("existing");
-  const [guestId, setGuestId] = useState("");
+  // ?guestId comes from the guest's own page.
+  const [guestId, setGuestId] = useState(searchParams.get("guestId") ?? "");
   const [firstName, setFirstName] = useState("");
   const [lastName, setLastName] = useState("");
   const [email, setEmail] = useState("");
@@ -160,7 +161,10 @@ export function NewReservationPage() {
     setError(null);
     if (!validDates) return setError("Check-out must be after check-in.");
     if (lines.length === 0) return setError("Add at least one room.");
-    if (guestMode === "existing" && !guestId)
+    if (
+      guestMode === "existing" &&
+      !(guests.data ?? []).some((g) => g.id === guestId)
+    )
       return setError("Select a guest, or add a new one.");
 
     setSubmitting(true);

@@ -22,7 +22,10 @@ export interface ReservationFilters {
   to?: string;
 }
 
-export function useReservations(filters: ReservationFilters = {}) {
+export function useReservations(
+  filters: ReservationFilters = {},
+  enabled = true,
+) {
   const params = new URLSearchParams();
   if (filters.status) params.set("status", filters.status);
   if (filters.from) params.set("from", filters.from);
@@ -30,6 +33,7 @@ export function useReservations(filters: ReservationFilters = {}) {
   const qs = params.toString();
 
   return useQuery({
+    enabled,
     queryKey: ["reservations", filters],
     queryFn: () =>
       api.get<ReservationListItem[]>(
